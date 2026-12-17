@@ -1,0 +1,62 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.3'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.parentingbystudy'
+version = '0.0.1-SNAPSHOT'
+description = 'backend'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // 웹·API
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // REST API(컨트롤러)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'  // 요청값 검증(@Valid)
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // FastAPI(AI 서버) 호출
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'    // 서버 상태 확인(/actuator/health)
+
+    // 보안·로그인
+    implementation 'org.springframework.boot:spring-boot-starter-security'    // 인증·인가 필터
+    implementation 'io.jsonwebtoken:jjwt-api:0.13.0'                          // JWT 발급·검증
+    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'                            // JWT 구현체(실행 시 필요)
+    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'                         // JWT 내용 JSON 변환
+
+    // DB
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'    // JPA(엔티티·리포지토리)
+    runtimeOnly 'org.postgresql:postgresql'                                   // PostgreSQL 연결 드라이버
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'      // 테이블 생성·변경 SQL 자동 실행
+    implementation 'org.flywaydb:flyway-database-postgresql'                  // Flyway의 PostgreSQL 지원
+
+    // 개발 편의
+    compileOnly 'org.projectlombok:lombok'                                    // getter·생성자 자동 생성
+    annotationProcessor 'org.projectlombok:lombok'
+    developmentOnly 'org.springframework.boot:spring-boot-devtools'           // 로컬 자동 재시작(배포 제외)
+
+    // 테스트
+    testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-restclient-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'  // 테스트용 DB를 Docker로 자동 실행
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-postgresql'
+    testCompileOnly 'org.projectlombok:lombok'
+    testAnnotationProcessor 'org.projectlombok:lombok'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

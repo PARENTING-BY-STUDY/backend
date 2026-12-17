@@ -1,0 +1,23 @@
+# 개인 개발 환경 (기본값은 로컬 PC에서 바로 실행할 때의 값)
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:parenting_by_study}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+        highlight_sql: true
+
+app:
+  debug:
+    enabled: true
+
+logging:
+  level:
+    com.parentingbystudy: debug
+    # 실행되는 SQL 출력
+    org.hibernate.SQL: debug
+    # 바인딩되는 파라미터 출력
+    org.hibernate.orm.jdbc.bind: trace
