@@ -207,8 +207,13 @@ DocumentService까지 수정해도 될까요?
 
 ## Git
 노션 Ground Rule의 컨벤션을 따릅니다 (팀 합의 후 확정 예정). 전체 규칙과 API별 브랜치명은 `docs/git-convention.md` 참고.
-- 커밋: `타입: 한글 작업 내용`. 타입은 `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `revert`, `del`. 예: `feat: 학습 자료 업로드 API 추가`
-- PR 제목: 커밋과 같은 형식 + 기능 ID. 예: `feat: 학습 자료 업로드 API 추가 (DOC-001)`
+
+### 커밋과 PR 제목
+
+- 커밋 첫 줄과 PR 제목은 모두 `타입: 한글 작업 내용` 형식으로 씁니다. 타입 뒤에는 변경한 기능이나 작업 내용만 적습니다.
+- 제목에 `API`라는 단어나 기능 ID·API ID를 넣지 않습니다. 관련 ID와 명세 링크는 PR 본문의 `명세` 항목에 적습니다.
+- 타입은 `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `revert`, `del` 중에서 고릅니다.
+- 예시 — `feat: 학습 자료 업로드 추가`, `docs: 브랜치와 제목 작성 규칙 정리`
 
 ### 브랜치 규칙
 
@@ -220,8 +225,8 @@ DocumentService까지 수정해도 될까요?
   - `feature`: 새 기능(API) 구현
   - `fix`: 머지 후 오류 수정
   - `refactor`: 동작을 유지하는 코드 구조 개선
-  - `docs`: 문서 수정
-  - `chore`: 설정·빌드 등 기타 작업
+  - `docs/`는 `AGENTS.md`, `README.md`, `docs/` 등 문서만 수정할 때 씁니다. 에이전트 작업 지침이나 개발 환경 설정 방법을 문서로 정리할 때도 `docs/`를 씁니다.
+  - `chore/`는 개발 도구나 프로젝트의 실제 설정을 변경하는 등 유지보수 작업에 씁니다.
 
 ### 브랜치명 예시
 
@@ -239,4 +244,5 @@ DocumentService까지 수정해도 될까요?
 | `fix/document-file-size` | 머지 후 업로드 용량 검사 오류 수정 |
 | `refactor/schedule-service` | 일정 서비스 코드 리팩토링 |
 | `docs/readme` | README 수정 |
+| `docs/update-agents-md` | AGENTS.md 작업 지침과 관련 문서 수정 |
 | `chore/project-config` | 프로젝트 환경 설정 |
