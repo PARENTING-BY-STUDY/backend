@@ -1,128 +1,117 @@
-# PARENTING BY STUDY - Backend
+# PARENTING BY STUDY · Backend
 
-학습 자료로 딸을 키우는 학습 게임 PARENTING BY STUDY의 Spring Boot 서버입니다.
+**어쩌다 보니 공부로 육아 중**은 학습 자료로 만든 퀴즈와 활동 결과에 따라 딸의 성장과 진로가 달라지는 육성 게임입니다. Spring Boot 백엔드는 회원·게임 상태와 학습 기록을 관리하고 FastAPI에 자료 분석과 콘텐츠 생성을 요청하는 역할을 맡습니다.
 
-## 관련 저장소
-| 저장소 | 역할 |
-|---|---|
-| backend | 회원, 게임 상태, 학습 기록, AI 서버 연동 (이 저장소) |
-| frontend | React + Vite 화면 |
-| ai | FastAPI 자료 분석, 학습 콘텐츠 생성, 채점, 챗봇 |
+> **현재 개발 상태** · 로컬에서 서버 기동과 헬스 체크를 확인할 수 있는 초기 구성입니다. [SecurityConfig](src/main/java/com/parentingbystudy/backend/global/security/SecurityConfig.java)는 JWT 인증 구현 전까지 모든 요청을 허용합니다. 외부에 공개하거나 운영 데이터에 연결하지 마세요.
 
-로컬에서는 작업 폴더 아래에 저장소를 나란히 clone합니다.
+## 처음 실행하기
 
-```
-parenting-by-study/
-├── backend/
-├── frontend/
-└── ai/
-```
+JDK 21과 실행 중인 Docker가 있으면 Testcontainers로 임시 PostgreSQL을 띄울 수 있습니다. 기존 개발 DB를 사용하려면 [개발 DB로 실행하기](#개발-db로-실행하기)를 참고하세요.
 
-## 기술 스택
-Java 21 · Spring Boot 4.1.3 · Gradle · PostgreSQL(pgvector) · Flyway · jjwt · Testcontainers
+모든 명령은 `gradlew.bat`이 있는 **backend 저장소 루트**에서 실행합니다. Gradle은 저장소에 포함된 Wrapper를 사용합니다.
 
-## 시작하기
+### 1. 준비 상태 확인
 
-### 1. 준비물
-- JDK 21
-- Docker (테스트와 로컬 DB 실행에 필요)
-
-### 2. 환경 변수
-```bash
-cp .env.example .env
-```
-`.env`에 각자 값을 채웁니다. `.env`는 Git에 올리지 않습니다.
-
-DB 접속 정보는 `.env`가 아닌 **IntelliJ 환경 변수**로 넣습니다.
-- IntelliJ 환경 변수: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
-- 위치: Run > Edit Configurations > Modify options > Environment variables
-- IntelliJ 실행 버튼으로 켤 때만 적용됩니다. 터미널 `./gradlew bootRun`에는 적용되지 않습니다.
-
-### 3. 실행
-```bash
-# 로컬 DB를 직접 띄운 경우 (기본 프로필 local)
-./gradlew bootRun
-
-# DB 없이 Testcontainers로 바로 실행
-./gradlew bootTestRun
-```
-헬스 체크: `http://localhost:8080/actuator/health`
-
-### 4. 테스트
-```bash
-./gradlew test
+```powershell
+java -version
+docker info
 ```
 
-## 프로필
-| 프로필 | 용도 |
-|---|---|
-| local | 개인 개발 환경 (기본값) |
-| prod | 배포 환경, `SPRING_PROFILES_ACTIVE=prod` |
+Java 버전이 21이고 Docker 서버 정보가 표시되는지 확인합니다. 첫 실행 시 Gradle과 의존성, `pgvector/pgvector:pg17` 이미지를 내려받을 수 있는 네트워크 환경이 필요합니다.
 
-## 패키지 구조 (MVP)
+### 2. 로컬 설정 준비
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
-com.parentingbystudy.backend
-├─ global        config, security, error, idempotency, common
-├─ auth          이메일 로그인, 회원가입, 로그아웃
-├─ member        진입 화면, 금화 잔액
-├─ daughter      core: 딸 생성·메인 조회 / appearance: 성장 외형
-├─ document      자료 업로드와 처리 상태 (storage, scheduler)
-├─ learning      content: 노트·문항 조회 / progress: 진도
-├─ schedule      월간 편성, 월·연차 전환
-├─ activity      core: 행동칸 공통 흐름 / care: 휴식 / quiz: 퀴즈
-├─ relationship  감정, 대화, 가출·복귀
-├─ festival      수확제 core: 공통 / bracket, content, play, result
-├─ ending        엔딩 판정과 결과
-├─ debug         시연용 개발자 도구
-└─ integration   ai: FastAPI 호출과 콜백
+
+기존 `.env`는 유지됩니다. [환경 변수](#환경-변수) 표에 따라 필수 항목을 채우세요. 현재 헬스 체크만 확인할 때는 프론트엔드와 AI 서버를 따로 실행할 필요가 없습니다.
+
+### 3. 임시 DB로 실행
+
+```powershell
+.\gradlew.bat bootTestRun
 ```
-각 기능 폴더 안은 `controller`, `service`, `dto/request`, `dto/response`, `entity`, `repository`로 나눕니다.
-activity, daughter, festival은 공통 기능을 `core/`에, 세부 기능을 각 하위 폴더에 둡니다.
-고도화 기능(구독, 상점, 아이템, 랭킹 등)은 구현할 때 추가합니다.
-`.gitkeep`은 빈 폴더를 Git에 올리기 위한 빈 파일입니다. 그 폴더에 첫 파일(클래스, SQL 등)을 만들 때 함께 지웁니다.
 
-## DB 마이그레이션
-테이블 변경은 `src/main/resources/db/migration`에 `V{번호}__{설명}.sql` 파일을 추가합니다. 이미 적용된 파일은 수정하지 않습니다.
+[Testcontainers 설정](src/test/java/com/parentingbystudy/backend/TestcontainersConfiguration.java)이 PostgreSQL 컨테이너를 시작하고 연결 정보를 제공합니다. 임시 DB의 데이터는 종료 후 유지되지 않을 수 있습니다. 서버를 중지하려면 실행한 터미널에서 `Ctrl+C`를 누릅니다.
 
-## 문서
-- `docs/` 폴더: 저장소 안 상세 규칙 문서. AI 에이전트는 AGENTS.md와 함께 `docs/`의 모든 `.md` 파일을 읽고 작업합니다
-  - [docs/git-convention.md](docs/git-convention.md): 커밋·PR·브랜치 규칙과 API별 브랜치명
-- TODO: 노션 기획, 기능 명세서, API 명세서, ERD 링크
+### 4. 실행 확인
 
-## 협업 규칙
+서버가 시작되면 **다른 PowerShell 창**에서 다음 명령을 실행합니다.
 
-### 브랜치 규칙
+```powershell
+(Invoke-RestMethod http://localhost:8080/actuator/health).status
+```
 
-- **API 명세 1개당 작업 브랜치를 최소 1개 생성합니다.** 서로 다른 API는 각각 별도 브랜치에서 작업합니다.
-- 최신 `develop`에서 작업 브랜치를 만들고 GitHub PR을 통해 `develop`에 병합합니다. `main`에는 직접 커밋하지 않습니다.
-- `main`은 최종 구현 완료 시 `develop`에서 한 번만 머지합니다. 그 전까지 모든 작업은 `develop`에 병합합니다.
-- **병합한 브랜치는 재사용하지 않습니다.** 같은 API라도 병합 후 추가 구현, 오류 수정, 리팩토링 등 후속 작업을 할 때마다 최신 `develop`에서 새 이름으로 브랜치를 만듭니다.
-- 브랜치명은 `타입/도메인-작업내용` 형식으로 작성하고 영문 소문자와 하이픈을 사용합니다.
-  - `feature`: 새 기능(API) 구현
-  - `fix`: 머지 후 오류 수정
-  - `refactor`: 동작을 유지하는 코드 구조 개선
-  - `docs`: 문서 수정
-  - `chore`: 설정·빌드 등 기타 작업
+`UP`이 표시되면 헬스 체크를 통과한 것입니다. 브라우저에서도 [서버 상태](http://localhost:8080/actuator/health)를 확인할 수 있습니다. 이 결과는 개별 게임 기능이나 AI 연동의 성공 여부까지 보장하지 않습니다.
 
-### 브랜치명 예시
+## 개발 DB로 실행하기
 
-| 브랜치명 | 설명 |
+기존 데이터를 유지하며 개발할 때는 pgvector를 지원하는 개발용 PostgreSQL과 사용할 데이터베이스를 먼저 준비합니다. 직접 설치한 PostgreSQL에 연결할 때는 Docker가 필요하지 않습니다.
+
+| 환경 변수 | 의미 |
 | --- | --- |
-| `main` | 최종 결과물 (최종 구현 완료 시 1회 머지) |
-| `develop` | 개발 기간 동안 모든 작업을 병합하는 통합 브랜치 |
-| `feature/auth-login` | 이메일 로그인 API |
-| `feature/auth-signup` | 회원가입 API |
-| `feature/document-upload` | 학습 자료 업로드 API (GAM-003) |
-| `feature/document-status` | 자료 처리 상태 조회 API (GAM-008) |
-| `feature/activity-quiz` | 퀴즈 출제 API |
-| `feature/festival-play` | 수확제 종목 진행 API |
-| `feature/activity-quiz-submit` | 퀴즈 제출·채점 API |
-| `fix/document-file-size` | 머지 후 업로드 용량 검사 오류 수정 |
-| `refactor/schedule-service` | 일정 서비스 코드 리팩토링 |
-| `docs/readme` | README 수정 |
-| `chore/project-config` | 프로젝트 환경 설정 |
+| `DB_HOST`, `DB_PORT` | PostgreSQL 호스트와 포트 |
+| `DB_NAME` | 사용할 데이터베이스 이름 |
+| `DB_USER`, `DB_PASSWORD` | 접속 계정과 비밀번호 |
 
-### 커밋·PR
-- 커밋: `타입: 한글 작업 내용` (예: `feat: 학습 자료 업로드 API 추가`)
-- PR 제목: 커밋 형식 + 기능 ID (예: `feat: 학습 자료 업로드 API 추가 (DOC-001)`)
-- 자세한 규칙과 API별 브랜치명: [docs/git-convention.md](docs/git-convention.md) (노션 Ground Rule 기준)
+위 다섯 변수는 `.env`나 `.env.example`에 추가하지 않습니다. 설정하지 않은 값에는 [로컬 프로필](src/main/resources/application-local.yaml)의 기본값이 적용됩니다.
+
+- **IntelliJ IDEA**에서 `Run → Edit Configurations → BackendApplication → Modify options → Environment variables`에 값을 설정합니다. 작업 디렉터리를 백엔드 저장소 루트로 지정한 뒤 해당 실행 구성을 시작합니다.
+- **PowerShell**에서는 같은 세션에 필요한 DB 환경 변수를 설정한 뒤 아래 명령을 실행합니다. IntelliJ 실행 구성의 값은 내장 터미널에도 자동으로 전달되지 않습니다.
+
+```powershell
+.\gradlew.bat bootRun
+```
+
+기본 포트는 `8080`입니다. 같은 포트에서 `bootTestRun`이 실행 중이라면 먼저 종료하세요.
+
+## 환경 변수
+
+[.env.example](.env.example)은 로컬 설정의 기준입니다. [공통 설정](src/main/resources/application.yaml)은 작업 디렉터리의 `.env`를 읽습니다. 실제 비밀값은 커밋하거나 로그에 공유하지 마세요.
+
+| 변수 | 설정 방법 |
+| --- | --- |
+| `JWT_SECRET` | 필수. JWT 서명용 비밀값을 32자 이상으로 설정합니다. |
+| `AI_BASE_URL` | 필수. 로컬 FastAPI 주소의 기본 예시는 `http://localhost:8000`입니다. |
+| `AI_SERVICE_TOKEN` | 필수. AI 서버에 설정한 서비스 토큰과 같은 값을 사용합니다. |
+| `CORS_ALLOWED_ORIGINS` | 허용할 화면 주소입니다. 기본값은 `http://localhost:5173`이며 여러 주소는 쉼표로 구분합니다. |
+| `UPLOAD_DIR` | 업로드 파일 저장 경로입니다. 기본값은 `./uploads`입니다. |
+| `DEV_ADMIN_EMAILS` | 디버그 기능용 계정 이메일 목록입니다. 여러 값은 쉼표로 구분합니다. |
+
+기본 프로필은 `local`입니다. [운영 프로필](src/main/resources/application-prod.yaml)은 `SPRING_PROFILES_ACTIVE=prod`로 선택하며 DB와 서비스 설정을 배포 환경에서 주입합니다. 운영 프로필 선택만으로 현재 임시 인증 설정이 바뀌지는 않습니다.
+
+## 테스트와 빌드
+
+| 목적 | PowerShell | macOS / Linux |
+| --- | --- | --- |
+| 임시 DB로 실행 | `.\gradlew.bat bootTestRun` | `sh gradlew bootTestRun` |
+| 기존 DB로 실행 | `.\gradlew.bat bootRun` | `sh gradlew bootRun` |
+| 테스트 | `.\gradlew.bat test` | `sh gradlew test` |
+| 테스트 포함 빌드 | `.\gradlew.bat build` | `sh gradlew build` |
+
+현재 [애플리케이션 시작 테스트](src/test/java/com/parentingbystudy/backend/BackendApplicationTests.java)는 Testcontainers를 사용하므로 테스트와 전체 빌드에는 Docker가 필요합니다. 테스트 결과는 `build/reports/tests/test/index.html`, 빌드한 JAR은 `build/libs/`에서 확인합니다.
+
+## 실행 문제 해결
+
+| 증상 | 먼저 확인할 사항 |
+| --- | --- |
+| Docker 환경을 찾지 못함 | Docker를 시작하고 같은 터미널에서 `docker info`가 성공하는지 확인합니다. |
+| DB 연결 거부 또는 인증 실패 | 활성 프로필, DB 실행 상태, 실행한 환경에 주입된 다섯 변수의 설정 여부를 확인합니다. |
+| `.env` 변경이 반영되지 않음 | 작업 디렉터리와 파일 위치를 확인하고 서버를 다시 시작합니다. |
+| 8080 포트 사용 중 | 다른 실행 구성이나 터미널에서 시작한 백엔드가 실행 중인지 확인합니다. |
+| Flyway 또는 스키마 검증 실패 | 연결한 DB와 적용된 버전을 확인하고 [DB 변경 요청 절차](docs/database-convention.md#2-데이터베이스-변경-요청)를 따릅니다. |
+
+## 개발 문서
+
+| 찾는 내용 | 문서 |
+| --- | --- |
+| 작업 범위, 담당자 협의, AI 에이전트 지침 | [AGENTS.md](AGENTS.md) |
+| 도메인별 파일 위치와 계층별 책임 | [패키지 구조](docs/package-structure.md) |
+| 요청·응답, 접근 권한, 오류 및 멱등성 처리 | [API 작성 규칙](docs/api-convention.md) |
+| 코드에 사용할 도메인 용어 | [도메인 용어 규칙](docs/domain-terminology.md) |
+| DB 담당자, 스키마 변경 요청과 Flyway | [데이터베이스 관리 규칙](docs/database-convention.md) |
+| 오류 공유 대상과 등록 승인 절차 | [에러 리포트](docs/error-report.md) |
+| API별 브랜치명, 커밋, PR 작성과 리뷰 | [Git 컨벤션](docs/git-convention.md) |
+
+기획과 기능별 명세는 Notion에서 **2팀 - 어쩌다 보니 공부로 육아 중 (PARENTING BY STUDY)** 페이지를 검색한 뒤 연결된 기획서, 기능 명세서, API 명세서, ERD 정의서를 확인하세요.

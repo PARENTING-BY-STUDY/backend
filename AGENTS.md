@@ -1,248 +1,578 @@
-# AGENTS.md
+# PARENTING BY STUDY - Backend 개발 규칙
 
-PARENTING BY STUDY 백엔드(Spring Boot) 저장소에서 작업하는 AI 에이전트를 위한 규칙입니다.
-팀원마다 다른 AI 에이전트를 써도 같은 구조와 스타일로 코드를 만들기 위한 기준입니다.
+이 문서는 PARENTING BY STUDY의 백엔드 저장소에서 작업하는 모든 AI 에이전트에 적용한다.
+팀원마다 사용하는 AI 에이전트가 달라도 일관된 프로젝트 구조, 코드 스타일, 협업 규칙을 유지하는 것을 목적으로 한다.
 
-## 프로젝트 개요
-- 학습 자료를 올리면 AI가 학습 콘텐츠를 만들고, 딸을 키우는 게임으로 학습하는 서비스
-- 저장소 구성: backend(이 저장소), frontend(React + Vite), ai(FastAPI)
-- 현재 범위는 MVP입니다. API 명세서에서 담당자가 배정된 API만 구현합니다
+## 1. 프로젝트 개요
 
-## 기준 문서
-- 작업을 시작하기 전에 이 파일과 함께 `docs/` 폴더의 모든 `.md` 파일을 읽습니다. `docs/`의 규칙도 이 파일과 같은 효력을 가집니다
-  - `docs/git-convention.md`: 커밋·PR·브랜치 규칙과 API별 브랜치명
-- 노션이 최신 기준입니다. 저장소 문서와 노션이 다르면 노션을 따르고, 차이를 작업 결과에 알려 주세요
-- 참고 순서: API 명세서(경로·요청·응답·ErrorCode) → ERD(테이블·컬럼) → 기능 명세서 → 기획서
-- 용어는 노션 [용어 정리집](https://app.notion.com/p/9630e566362583a496d681b421fcd7a3)을 따릅니다 (TODO: 정리집 작성 후 아래 용어 표와 맞추기)
+### 서비스 소개
 
-## 서버 간 책임
-| 서버 | 담당 |
-|---|---|
-| backend (Spring Boot) | 회원·세션, 게임 규칙, 스탯·금화·보상 계산, 일정·월 전환, 엔딩 판정, 자료 접근 권한, 학습 진도, AI 서버 호출과 콜백 수신 |
-| ai (FastAPI) | LLM 호출, 분석, 청크 분할, 임베딩, 커리큘럼·콘텐츠 생성, 주관식 채점, 검색 |
-| frontend (React) | 화면 표시와 입력. 게임 규칙 계산 금지 |
+어쩌다 보니 공부로 육아 중(PARENTING BY STUDY)은 사용자가 업로드한 학습 자료를
+기반으로 AI가 정리 노트와 퀴즈를 생성하고, 학습 성과와 활동 선택에 따라
+딸의 성장과 진로가 달라지는 학습형 육성 시뮬레이션 게임이다.
 
-- 이 저장소에는 LLM·임베딩 라이브러리와 API 키를 두지 않습니다. AI 결과는 요청하고, 받은 결과를 저장·조회만 합니다
-- 예외: 업로드 시 PDF 쪽수와 텍스트 유무 확인은 이 저장소에서 합니다(AI 아님)
+### 프로젝트 구성
 
-## 기술 스택과 라이브러리
-- Java 21, Spring Boot 4.1.3, Gradle
-- PostgreSQL + pgvector, Neo4j(ai 서버만 사용)
-- 사용 라이브러리는 `build.gradle`에 있는 것만 씁니다. 목록에 없는 라이브러리는 임의로 추가하지 않고 먼저 확인받습니다
-  - Web MVC, Validation, RestClient, Actuator
-  - Security, jjwt 0.13.0
-  - Data JPA, PostgreSQL 드라이버, Flyway
-  - Lombok, DevTools
-  - 테스트: JUnit 5, Testcontainers(`pgvector/pgvector:pg17`)
+| 저장소 | 기술 스택 | 주요 역할 |
+| --- | --- | --- |
+| `backend` (현재 저장소) | Java, Spring Boot | 비즈니스 로직, 게임 상태 관리, 데이터 관리, AI 서버 연동 |
+| `frontend` | React, Vite | 사용자 화면, 사용자 입력 처리, 게임 화면 구현 |
+| `ai` | Python, FastAPI | 학습 자료 분석, 학습 콘텐츠 생성, 주관식 채점, 챗봇 |
 
-## 명령어
-- 빌드: `./gradlew build`
-- 테스트: `./gradlew test` (Docker 실행 필요)
-- 로컬 실행: `./gradlew bootRun` (기본 프로필 local)
-- 테스트 컨테이너로 실행: `./gradlew bootTestRun`
-- 코드를 바꾼 뒤에는 관련 테스트를 실행하고 결과를 알려 주세요
+### 개발 범위
 
-## 파일 위치 (무엇을 어디에 두는지)
-루트 패키지: `com.parentingbystudy.backend`
+- 현재 개발 범위는 MVP로 한정한다.
+- Notion API 명세서에서 담당자가 배정된 API는 MVP로, 담당자가 배정되지 않은 API는 고도화로 분류한다.
+- 고도화 기능은 MVP 구현을 완료한 뒤 사용자가 명시적으로 요청한 경우에만 구현한다.
+- 현재 저장소에서 담당하는 기능만 구현한다.
 
-| 위치 | 두는 것 |
-|---|---|
-| `global/config` | Spring 설정 클래스(CORS, JPA, RestClient 등) |
-| `global/security` | 인증 필터, JWT 발급·검증, SecurityConfig |
-| `global/error` | ErrorCode enum, 공통 예외, 전역 예외 처리 |
-| `global/idempotency` | 요청 키 저장·검증 |
-| `global/common` | 여러 도메인이 쓰는 응답 형식, 공통 엔티티 필드 |
-| `{도메인}/controller` | 요청 받기, 입력 검증(@Valid), service 호출, 응답 반환만 |
-| `{도메인}/service` | 업무 규칙과 트랜잭션 |
-| `{도메인}/dto/request`, `dto/response` | API 요청·응답 형식. 엔티티를 응답으로 직접 내보내지 않음 |
-| `{도메인}/entity` | JPA 엔티티 |
-| `{도메인}/repository` | Spring Data JPA 리포지토리 |
-| `integration/ai/client` | FastAPI 호출. AI API마다 클래스 하나 |
-| `integration/ai/controller` | AI 콜백 수신 |
-| `src/main/resources/db/migration` | Flyway SQL |
+## 2. 기준 문서
 
-- 도메인: auth, member, daughter(core, appearance), document(storage, scheduler), learning(content, progress), schedule, activity(core, care, quiz), relationship, festival(core, bracket, content, play, result), ending, debug
-- 하위 기능이 있는 도메인(activity, daughter, festival, learning)은 기능 폴더(`core/`, `care/` 등) 안에 위 계층 폴더를 둡니다. 공통은 `core/`
-- document의 `storage`, `scheduler`는 계층 폴더 없이 클래스만 두는 도우미입니다
-- 선택 폴더(`scheduler`, `event`, `policy`)는 실제로 필요할 때만 만듭니다
-- 다른 서버 호출은 `integration`에만 둡니다. 도메인 service에서 RestClient를 직접 쓰지 않습니다
-- `.gitkeep`은 빈 폴더를 Git에 올리기 위한 빈 파일입니다. 그 폴더에 첫 파일(클래스, SQL 등)을 만들 때 함께 지웁니다
+### 작업 전 필독 문서
 
-## 이름 규칙
-| 대상 | 규칙 | 예 |
-|---|---|---|
-| 패키지 | 소문자 한 단어 | `activity.quiz` |
-| 클래스 | PascalCase + 역할 접미사 | `QuizController`, `QuizService`, `QuizRepository` |
-| 엔티티 | PascalCase, 접미사 없음 | `Member`, `Daughter` |
-| DTO | 기능 + `Request` / `Response` | `QuizSubmitRequest`, `QuizResultResponse` |
-| 메서드·변수 | camelCase | `submitAnswer`, `goldBalance` |
-| 상수·enum 값 | UPPER_SNAKE_CASE | `MAX_RETRY`, `IN_PROGRESS` |
-| 테이블·컬럼 | ERD 그대로 snake_case, `tbl_` 접두사 | `tbl_member.gold_balance` |
-| 마이그레이션 | `V{번호}__{설명}.sql` | `V1__init.sql` |
+- 작업을 시작하기 전에 `AGENTS.md`와 `docs/` 및 모든 하위 폴더의 `.md` 파일을 빠짐없이 읽는다.
+- `docs/`에 작성된 규칙은 `AGENTS.md`와 동일한 효력을 가진다.
+- 이후 `docs/`에 추가되는 문서에도 동일한 규칙을 적용한다.
 
-## API 형식 (모든 서버 공통)
-- JSON 필드명은 camelCase입니다. ai 서버(FastAPI)와 주고받는 내부 API도 camelCase입니다. 예: `documentId`, `statusUrl`
-- API 경로와 ErrorCode 이름은 노션 API 명세서와 똑같이 씁니다. 예: `/v1/games/{gameId}`, `GAME_*`
-- 패키지 이름은 daughter지만 API 경로는 `/v1/games`를 그대로 씁니다
-- 오류 응답 형식:
-  ```json
-  { "statusCode": 400, "businessCode": "INVALID_INPUT", "message": "입력값을 확인해 주세요.", "fieldErrors": [] }
-  ```
-  `fieldErrors[]`는 입력 오류일 때만 채웁니다
-- 상태·종류 값은 영문 코드(enum)로 주고받습니다. 화면에 보이는 한글 이름은 frontend가 정합니다. DB·API에 한글 표시명을 섞지 않습니다
+| 문서 | 주요 내용 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | 프로젝트 구조, 개발 규칙, 작업 범위 및 주의 사항 |
+| [README.md](README.md) | 개발 환경 설정, 프로젝트 실행 방법 |
+| [git-convention.md](docs/git-convention.md) | 커밋, PR, 코드 리뷰, 머지 규칙, API별 브랜치명 |
+| [error-report.md](docs/error-report.md) | 에러 리포트 작성 대상, 제외 대상, 사용자 승인 절차 및 작성 항목 |
+| [package-structure.md](docs/package-structure.md) | 도메인별 패키지 구조, 계층별 책임, 파일 위치 및 생성 규칙 |
+| [api-convention.md](docs/api-convention.md) | API 요청·응답, 입력 검증, 오류 처리, 멱등성, 접근 권한 및 변경 절차 |
+| [domain-terminology.md](docs/domain-terminology.md) | 도메인별 권장 코드 이름, 유사 용어 구분 및 API·ERD 사용 예시 |
+| [database-convention.md](docs/database-convention.md) | DB 담당자 권한, 스키마 변경 요청, JPA·Flyway 및 데이터 정합성 검증 |
 
-## 용어
-같은 개념은 아래 이름만 씁니다.
+### Notion 참조 원칙
 
-| 한글 | 코드 이름 | 쓰지 않는 이름 |
-|---|---|---|
-| 딸 | `daughter` (API 경로는 `games`) | character, child |
-| 자료·과목 | `document` | file, material, subject(경로 `subjects/{documentId}` 제외) |
-| 소주제 | `subtopic` | chapter, unit |
-| 단원(자료 원문의 장) | `unit` | chapter |
-| 정리 노트 | `note` | report, summary |
-| 금화 | `gold` | coin, money |
-| 수확제 | `festival` | tournament, contest |
-| 진도 | `progress` | status |
+- 공식 프로젝트 문서는 Notion의 `2팀 - 어쩌다 보니 공부로 육아 중 (PARENTING BY STUDY)` 페이지를 기준으로 한다.
+- 신규 기능 구현이나 기존 기능의 동작을 변경할 때는 작업과 관련된 명세를 확인한다.
+- Notion MCP 또는 커넥터를 사용할 수 있는 경우 공식 프로젝트 페이지에 연결된 문서와 데이터베이스의 상세 내용을 확인한다.
+- 동일한 이름의 문서가 여러 개 존재하면 공식 프로젝트 페이지에 연결된 문서를 우선한다.
+- 기존에 확인한 명세나 사용자가 직접 제공한 명세가 있으면 해당 내용을 활용할 수 있다.
+- 기획·설계는 Notion을 기준으로 하며, 문서별 참조 우선순위는 아래 표를 따른다.
+- 명세 간 충돌이나 기존 구현과의 차이가 발견되면 사용자에게 알리고 기존 구현을 임의로 변경하지 않는다.
+- Notion에 접근할 수 없는 경우 기존 코드와 저장소 문서를 활용하여 확인 가능한 범위에서 작업을 진행한다.
+- 구현에 필요한 명세가 불분명한 경우에만 사용자에게 확인을 요청하며, 확인되지 않은 내용을 임의로 구현하지 않는다.
+- 단순 오탈자 수정, 문서 정리, 주석 수정, 동작 변경이 없는 리팩토링은 Notion 조회를 생략할 수 있다.
 
-## 코드 규칙
-- 들여쓰기·줄바꿈·import 순서는 IntelliJ 기본 포매터(Ctrl+Alt+L)에 맡깁니다. 손으로 맞추지 않습니다
-- 트랜잭션 경계는 service에 둡니다. controller에 업무 로직을 넣지 않습니다
-- 엔티티는 service 안에서 DTO로 바꿔 반환합니다 (OSIV 꺼져 있음)
-- 다른 도메인의 엔티티는 ID로만 참조합니다. 다른 도메인의 데이터를 바꿀 때는 그 도메인의 service를 호출합니다
-- 딸 스탯은 daughter, 금화(`tbl_member.gold_balance`)는 member, 학습 진도는 learning/progress의 service 메서드로만 바꿉니다
-- 게임 밸런스 수치(성장량, 보상, 확률, 한도 등)는 코드 중간에 숫자로 쓰지 않습니다. 도메인의 상수 클래스, `application.yaml`의 `app.*`, 또는 DB 기준 데이터 중 한 곳에서만 관리합니다
-- 시간대는 Asia/Seoul 기준입니다
-- 중복 요청은 `global.idempotency`로 키를 검증합니다. 같은 키에 다른 입력이면 `IDEMPOTENCY_KEY_REUSED`
-- 사용자용, 서버 간(SERVICE), 개발자(DEV)용 컨트롤러를 분리합니다
-- debug API는 기능마다 컨트롤러 파일을 나누고, prod 프로필에서는 비활성화합니다
-- 고도화 기능(구독, 상점, 아이템, 랭킹, 소셜 로그인, 플래시카드 등)은 요청이 있을 때만 구현합니다
+| 우선순위 | 문서 | 확인 사항 |
+| --- | --- | --- |
+| 1 | API 명세서 | API ID, 담당자, HTTP 메서드, URI, 요청·응답, 상태 코드, ErrorCode |
+| 2 | ERD 정의서 | 테이블, 컬럼, 데이터 타입, 관계, 제약 조건 |
+| 3 | 기능 명세서 | 기능별 처리 조건, 비즈니스 로직, 예외 상황 |
+| 4 | 요구사항 명세서 | 기능 요구사항, 비기능 요구사항 |
+| 5 | 기획서 | 서비스 기획 의도, 게임 규칙, 사용자 흐름 |
+| 6 | 용어 정리집 | 도메인 용어, 개념 정의, 유사 용어 구분, 표준 명칭 |
 
-좋은 예 / 나쁜 예 (경로·클래스 이름은 설명용 예시이며, 실제 경로는 API 명세서를 따릅니다)
+## 3. 서버 간 책임
+
+### Backend 담당
+
+- 회원 관리, 로그인, 인증·인가 및 사용자 접근 권한 관리
+- 학습 자료 업로드, 파일 검증, 저장 및 처리 상태 관리
+- 커리큘럼 구성, 학습 순서 확정 및 과목별 진도 관리
+- 캐릭터 생성, 게임 진행 상태 및 학습 기록 관리
+- 월간 일정 편성, 행동 처리, 월·연차 전환
+- 스탯, 스트레스, 호감도, 금화 및 보상 계산
+- 퀴즈 진행, 정답 판정 및 학습 결과 반영
+- 감정 상태, 가출 및 복귀 처리
+- 수확제 진행, 등급 및 보상 판정
+- 엔딩 조건 검사 및 결과 판정
+- AI 서버 호출, 응답 처리, 콜백 수신 및 처리 상태 갱신
+- PostgreSQL 데이터 관리 및 Flyway를 통한 스키마 관리
+
+### AI 담당
+
+- 학습 자료 원문 추출 및 청크 분할
+- 임베딩 생성 및 벡터 검색
+- 핵심 개념 추출 및 개념 간 관계 분석
+- 커리큘럼 구성을 위한 단원 분할·통합 후보 제안
+- 정리 노트, 퀴즈 및 수확제 콘텐츠 생성
+- 주관식 답안 AI 채점
+- RAG 기반 챗봇 응답 및 근거 생성
+- Neo4j를 활용한 개념 그래프 관리
+- 자료 처리 결과 저장 및 완료·실패 상태 전달
+
+### Frontend 담당
+
+- 사용자 화면 구성 및 입력 처리
+- API 요청 및 응답 결과 표시
+- 캐릭터, 게임 진행 상태 및 학습 결과 시각화
+- 사용자 편의를 위한 입력값 사전 검증
+
+### 서버 간 구현 원칙
+
+- 게임 규칙과 비즈니스 로직은 Backend에서 처리한다.
+- 스탯, 재화, 보상, 등급 및 엔딩은 Backend에서 계산하고 최종 판정한다.
+- Frontend에서 전달한 입력값과 계산 결과는 Backend에서 검증한다.
+- AI 서버의 분석 결과를 기반으로 Backend에서 커리큘럼을 최종 구성하고 저장한다.
+- 주관식 답안의 AI 채점은 AI 서버에 요청하고, 채점 결과에 따른 성장 및 보상 처리는 Backend에서 수행한다.
+- AI 서버의 처리 결과를 검증한 뒤 게임 진행 상태와 학습 기록에 반영한다.
+- LLM 호출, 임베딩 생성, 벡터 검색 및 Neo4j 접근은 AI 서버에서 처리한다.
+- Backend에는 LLM·임베딩 관련 라이브러리와 외부 AI 서비스 API 키를 두지 않는다.
+- 업로드 시 파일 형식, 용량, PDF 쪽수 및 텍스트 추출 가능 여부는 Backend에서 검증한다.
+- 서버 간 요청·응답 형식은 Notion API 명세서를 따른다.
+- 다른 서버의 담당 기능을 현재 저장소에 임의로 구현하지 않는다.
+
+## 4. 기술 스택과 라이브러리
+
+### 개발 환경
+
+| 구분 | 기술 | 버전 및 비고 |
+| --- | --- | --- |
+| 언어 | Java | 21 |
+| 프레임워크 | Spring Boot | 4.1.3 |
+| 빌드 도구 | Gradle | 9.9.4, Gradle Wrapper 사용 |
+| 데이터베이스 | PostgreSQL | pgvector 확장 사용 |
+| 데이터 접근 | Spring Data JPA | JPA 기반 데이터 처리 |
+| DB 마이그레이션 | Flyway | PostgreSQL 지원 |
+| 인증·인가 | Spring Security | JWT 기반(구현 예정) |
+| JWT | JJWT | 0.13.0 |
+| 서버 간 통신 | RestClient | FastAPI 연동 |
+| 실행 환경 | Docker | 로컬 DB 및 테스트 환경 |
+| 테스트 | JUnit Jupiter, Testcontainers | 단위 및 통합 테스트 |
+
+### 사용 라이브러리
+
+| 분류 | 라이브러리 | 용도 |
+| --- | --- | --- |
+| Web | Spring Web MVC | REST API 구현 |
+| Web | Spring Validation | 요청 데이터 유효성 검증 |
+| Web | RestClient | 외부 서버 HTTP 통신 |
+| Monitoring | Spring Boot Actuator | 서버 상태 확인 |
+| Security | Spring Security | 인증·인가 및 보안 필터 |
+| Security | JJWT | JWT 발급 및 검증 |
+| Database | Spring Data JPA | 엔티티 및 데이터 접근 |
+| Database | PostgreSQL JDBC Driver | PostgreSQL 연결 |
+| Database | Flyway | DB 스키마 및 마이그레이션 관리 |
+| Development | Lombok | 반복 코드 최소화 |
+| Development | Spring Boot DevTools | 로컬 개발 편의 기능 |
+| Test | Spring Boot Test | Spring 기반 테스트 |
+| Test | JUnit Jupiter | 단위 및 통합 테스트 |
+| Test | Testcontainers | Docker 기반 테스트 환경 구성 |
+
+### 라이브러리 관리 원칙
+
+- 라이브러리와 의존성 관리의 기준은 [build.gradle](build.gradle)로 한다.
+- Gradle 버전은 `gradle/wrapper/gradle-wrapper.properties`를 기준으로 한다.
+- 기존에 등록된 라이브러리를 우선 사용한다.
+- 동일한 기능을 제공하는 라이브러리를 중복해서 추가하지 않는다.
+- 새로운 라이브러리를 임의로 추가하지 않는다.
+- 기존 라이브러리를 임의로 삭제하거나 버전을 변경하지 않는다.
+- Spring Boot가 관리하는 의존성 버전은 특별한 사유가 없으면 별도로 지정하지 않는다.
+- Gradle Wrapper를 사용하여 빌드와 테스트를 수행한다.
+- 다른 서버에서 담당하는 기능을 구현하기 위한 라이브러리는 추가하지 않는다.
+- 문서에 기재된 라이브러리와 실제 빌드 설정이 다르면 사용자에게 알린다.
+
+### 라이브러리 추가 및 변경 절차
+
+- 라이브러리 추가, 삭제 또는 버전 변경이 필요한 경우 먼저 기존 의존성으로 해결할 수 있는지 확인한다.
+- 변경이 필요한 경우 아래 항목을 사용자에게 안내하고 명시적인 승인을 받은 뒤 작업한다.
+- 사용자가 이미 해당 변경을 명시적으로 승인한 경우 중복으로 승인을 요청하지 않는다.
+- 승인 전에는 해당 의존성 변경을 보류하고 독립적으로 진행할 수 있는 작업은 계속한다.
+- 의존성 변경 후 빌드 및 관련 테스트를 수행하고 결과를 사용자에게 안내한다.
+- 라이브러리 변경으로 개발 환경이나 실행 방법이 달라지면 관련 문서도 함께 수정한다.
+
+#### 확인 항목
+
+- 라이브러리명 및 버전
+- 변경 유형(추가, 삭제, 버전 변경)
+- 변경 목적 및 필요성
+- 적용 대상 기능
+- 기존 라이브러리를 활용한 대체 가능 여부
+- 기존 코드 및 의존성에 미치는 영향
+- 수정 예정 파일
+
+## 5. 프로젝트 패키지 구조 및 파일 위치
+
+- 프로젝트의 루트 패키지는 `com.parentingbystudy.backend`를 사용한다.
+- 도메인 단위로 패키지를 구성하고 각 도메인 내부에서 계층별로 분리한다.
+- 패키지 구조, 계층별 책임, 파일 위치 및 생성 규칙은 [package-structure.md](docs/package-structure.md)를 따른다.
+- 새로운 클래스나 파일을 생성하기 전에 기존 패키지 구조와 유사한 구현 사례를 확인한다.
+- 기존에 동일한 역할을 수행하는 클래스나 패키지가 있으면 재사용을 우선한다.
+- 기존 패키지의 이름이나 위치를 임의로 변경하지 않는다.
+- 새로운 도메인을 추가하거나 공통 패키지 구조를 변경해야 하는 경우 사용자에게 변경 목적과 영향 범위를 안내하고 승인받는다.
+- 요청 범위와 관계없는 파일의 이동, 수정 및 삭제를 하지 않는다.
+
+## 6. 이름 규칙
+
+### 기본 명명 규칙
+
+| 대상 | 규칙 | 예시 |
+| --- | --- | --- |
+| 패키지 | 각 계층을 영문 소문자로 작성 | `activity.quiz.service` |
+| 클래스 | PascalCase | `QuizService` |
+| 인터페이스 | PascalCase | `QuizRepository` |
+| 엔티티 | PascalCase, 역할 접미사 생략 | `Member`, `Daughter` |
+| Controller | 도메인 또는 기능명 + Controller | `QuizController` |
+| Service | 도메인 또는 기능명 + Service | `QuizService` |
+| Repository | 엔티티명 + Repository | `MemberRepository` |
+| 요청 DTO | 기능명 + Request | `QuizSubmitRequest` |
+| 응답 DTO | 기능명 + Response | `QuizResultResponse` |
+| 메서드 | 동사로 시작하는 camelCase | `submitAnswer()` |
+| 변수 및 필드 | camelCase | `goldBalance` |
+| boolean 반환 메서드 | is, has, can 등으로 시작 | `isCompleted()`, `hasPermission()` |
+| 상수 | UPPER_SNAKE_CASE | `MAX_RETRY_COUNT` |
+| Enum 클래스 | PascalCase | `DocumentStatus` |
+| Enum 값 | UPPER_SNAKE_CASE | `IN_PROGRESS` |
+| 테스트 클래스 | 테스트 대상 클래스명 + Test | `QuizServiceTest` |
+| 테이블 | snake_case, `tbl_` 접두사 | `tbl_member` |
+| 컬럼 | snake_case | `gold_balance` |
+| Flyway 마이그레이션 | `V{번호}__{설명}.sql` | `V1__init.sql` |
+
+### 명명 원칙
+
+- 이름만으로 역할과 목적을 파악할 수 있도록 작성한다.
+- 동일한 개념에는 동일한 이름을 사용한다.
+- 프로젝트에서 사용하는 도메인 용어와 기존 명명 규칙을 우선한다.
+- 의미를 파악하기 어려운 축약어와 불필요한 약어 사용을 지양한다.
+- `data`, `temp`, `result`, `value` 등 의미가 불분명한 이름은 문맥상 역할이 명확한 경우에만 사용한다.
+- API 요청·응답 필드명은 API 명세서를 따른다.
+- 테이블명과 컬럼명은 ERD 정의서를 따른다.
+- 기존 코드의 이름을 작업 범위와 무관하게 변경하지 않는다.
+
+### 메서드 명명 권장 규칙
+
+- 메서드의 역할과 동작을 명확하게 표현하기 위해 아래 동사 사용을 권장한다.
+- 기존 프로젝트의 명명 방식과 도메인 특성을 우선하며 아래 규칙을 일률적으로 강제하지 않는다.
+- 동일한 도메인에서 같은 역할을 수행하는 메서드는 가능한 한 동일한 동사를 사용한다.
+- 기존 메서드명이 권장 규칙과 다르다는 이유만으로 임의 변경하거나 리팩토링하지 않는다.
+
+| 동사 | 용도 | 예시 |
+| --- | --- | --- |
+| `get` | 특정 데이터 조회 | `getMember()` |
+| `find` | 조건 기반 검색 | `findByEmail()` |
+| `create` | 신규 데이터 및 객체 생성 | `createDaughter()` |
+| `update` | 기존 데이터 변경 | `updateNickname()` |
+| `delete` | 데이터 삭제 | `deleteDocument()` |
+| `save` | 데이터 저장 | `saveDocument()` |
+| `validate` | 입력값 및 비즈니스 규칙 검증 | `validateFileSize()` |
+| `calculate` | 수치 및 결과 계산 | `calculateReward()` |
+| `apply` | 계산 결과 및 상태 반영 | `applyReward()` |
+| `submit` | 사용자 입력 및 답안 제출 | `submitAnswer()` |
+| `generate` | 콘텐츠 및 값 생성 | `generateNickname()` |
+| `convert` | 데이터 형식 변환 | `convertToResponse()` |
+| `is` | 특정 상태 여부 확인 | `isCompleted()` |
+| `has` | 보유 및 존재 여부 확인 | `hasPermission()` |
+| `can` | 특정 동작의 가능 여부 확인 | `canProceed()` |
+| `exists` | 데이터 존재 여부 확인 | `existsByEmail()` |
+
+## 7. API 작성 규칙
+
+API를 구현하거나 변경할 때는 [API 작성 규칙](docs/api-convention.md)과 해당 Notion API 명세서를 함께 확인한다.
+
+## 8. 용어 사용 원칙
+
+- 도메인 개념은 공식 Notion 용어 정리집을 기준으로 한다. 같은 개념은 같은 용어로 표현하고, 의미가 다른 개념은 구분한다.
+- 패키지, 클래스, 메서드, 변수와 필드의 이름을 정하기 전에 기존 코드와 [도메인 용어 규칙](docs/domain-terminology.md)을 확인한다.
+- API 경로, 요청·응답 필드와 상태값은 API 명세서를 따르고, 테이블명과 컬럼명은 ERD 정의서를 따른다.
+- 명세에 없는 도메인 개념을 임의로 추가하지 않는다. 권장 용어와 다르다는 이유만으로 작업 범위 밖의 이름을 변경하지 않는다.
+
+## 9. 코드 규칙
+
+### 기본 작성 원칙
+
+- Java 21과 Spring Boot 기반의 기존 구조 및 코드 스타일을 따른다. 들여쓰기, 줄바꿈, import 순서는 IntelliJ IDEA 기본 포매터(`Ctrl+Alt+L`)를 기준으로 하고 작업 범위 밖의 코드는 일괄 정렬하지 않는다.
+- 클래스와 메서드는 하나의 명확한 책임을 갖도록 작성한다. 이름으로 역할과 의도를 드러내고 기존 구현의 재사용 가능성을 먼저 확인한다.
+- 중복 코드와 사용하지 않는 import, 변수, 메서드를 남기지 않는다. 현재 요구사항에 필요하지 않은 인터페이스, 추상화, 디자인 패턴을 추가하지 않는다.
+- 요청 범위 밖의 리팩토링이나 구조 변경을 하지 않는다.
+
+### 계층별 구현 원칙
+
+- 비즈니스 규칙은 Service에 두고 엔티티를 API에 직접 노출하지 않는다. 세부 책임은 [계층별 패키지](docs/package-structure.md#4-계층별-패키지)를 따른다.
+- 연관 데이터 조회와 DTO 변환 시점은 [JPA 및 Hibernate](docs/database-convention.md#3-jpa-및-hibernate)를 따른다.
+
+### 의존성 주입
+
+- 생성자 주입을 기본으로 하고 변경하지 않는 의존성 필드는 `final`로 선언한다. Lombok의 `@RequiredArgsConstructor`를 사용할 수 있다.
+- `@Autowired` 필드 주입은 사용하지 않는다. 순환 참조가 발생하면 의존 관계와 책임 분리를 먼저 검토한다.
+
+### 트랜잭션 관리
+
+- 트랜잭션 경계는 Service에 둔다. 데이터 변경에는 `@Transactional`을 적용하고 조회 전용 작업에는 `@Transactional(readOnly = true)`를 우선 사용한다.
+- 함께 성공하거나 실패해야 하는 변경은 하나의 트랜잭션으로 처리한다. 예외가 발생해도 일부만 반영되지 않도록 롤백 조건을 확인한다.
+- 같은 클래스 내부 호출 등으로 Spring 프록시를 거치지 않아 트랜잭션 설정이 누락되지 않는지 확인한다.
+- 외부 API나 AI 서버의 응답을 기다리는 동안 DB 트랜잭션을 불필요하게 유지하지 않는다.
+
+### 도메인 간 데이터 접근
+
+- 다른 도메인의 데이터는 [담당 도메인](docs/package-structure.md#3-도메인-패키지)의 Service를 통해 변경한다. 다른 담당자의 코드 수정이 필요하면 [작업 경계](#작업-경계)를 따른다.
+
+### 상수 및 게임 규칙 관리
+
+- 성장량, 보상, 확률, 횟수 및 한도는 Notion 명세를 확인한다. 명세에 없는 수치를 임의로 정하거나 로직에 숫자를 직접 작성하지 않는다.
+- 같은 정책값은 아래 위치 중 한 곳에서만 관리한다.
+
+| 관리 위치 | 사용 기준 |
+| --- | --- |
+| 도메인 상수 클래스 | 코드에서 고정적으로 사용하는 정책값 |
+| `application.yaml`의 `app.*` | 환경이나 운영 설정에 따라 달라지는 값 |
+| DB 기준 데이터 | DB에서 관리하도록 설계된 게임 정책과 기준값 |
+
+### 날짜 및 시간 처리
+
+- `java.time`을 사용하고 업무 시간대는 `Asia/Seoul`로 명시한다. 서버 운영체제의 기본 시간대에 의존하지 않는다.
+- 실제 경과 시간과 게임 내 연차·월·행동칸을 구분한다. 초기화, 재충전, 만료 및 미접속 시간은 각 명세의 기준 시각과 계산 방식을 따른다.
+- 시간에 따라 결과가 달라지는 로직은 테스트에서 기준 시각을 제어할 수 있도록 작성한다.
+
+### 예외 처리
+
+- 예상 가능한 비즈니스 예외와 시스템 오류를 구분하고 공통 예외 처리 구조와 ErrorCode를 우선 사용한다.
+- 빈 `catch` 블록으로 예외를 무시하지 않는다. 원인 분석에 필요한 정보를 보존하되 내부 예외 메시지와 스택 트레이스를 사용자 응답에 노출하지 않는다.
+- 오류 해결 후 [에러 리포트 작성 원칙](docs/error-report.md)에 따라 작성 대상과 승인 절차를 확인한다.
+
+### 데이터 정합성
+
+- 업무 규칙에 따라 변경 전후의 허용 범위를 검증하고 보상, 금화, 스탯, 학습 진도가 중복 반영되지 않도록 한다.
+- 요청 재처리는 [멱등성 처리](docs/api-convention.md#5-멱등성-처리), 동시 갱신과 제약 조건은 [데이터 정합성](docs/database-convention.md#5-데이터-정합성과-변경-시-주의-사항)을 따른다.
+
+## 10. 주석 규칙
+
+### 기본 작성 원칙
+
+- 주석과 Javadoc은 한국어로 작성한다. 코드만으로 파악하기 어려운 기획 의도, 제약 조건, 예외 처리 이유를 설명한다.
+- 명확한 이름을 우선 사용하고 코드의 동작을 반복해서 설명하지 않는다. 모든 클래스, 메서드, 필드에 일괄적으로 주석을 달지 않는다.
+
+### 명세 기반 주석
+
+- 주요 비즈니스 규칙에는 실제로 확인한 Notion 기능 ID 또는 API ID를 남긴다.
+- 명세와 다른 동작이 필요하면 먼저 사용자에게 확인하고 합의한 변경 사유와 근거를 기록한다.
+
 ```java
-// 나쁜 예: controller에서 규칙 계산, 다른 도메인 엔티티 직접 수정, 숫자 직접 사용
-@PostMapping("/v1/games/{gameId}/quizzes/{quizId}/submit")
-public Member submit(...) {
-    Member member = memberRepository.findById(memberId).orElseThrow();
-    member.setGoldBalance(member.getGoldBalance() + 30);
-    return member;
-}
-
-// 좋은 예: controller는 전달만, 규칙은 service, 금화는 member 서비스로, 수치는 상수로
-@PostMapping("/v1/games/{gameId}/quizzes/{quizId}/submit")
-public QuizResultResponse submit(@PathVariable Long gameId, @Valid @RequestBody QuizSubmitRequest request) {
-    return quizService.submit(gameId, request);
-}
-
-// QuizService
-@Transactional
-public QuizResultResponse submit(Long gameId, QuizSubmitRequest request) {
-    QuizResult result = grade(request);
-    memberService.addGold(memberId, QuizConstants.PART_TIME_GOLD);
-    return QuizResultResponse.from(result);
-}
+// 무료 힌트는 가입 시각 기준 24시간마다 충전하며 미사용분은 이월하지 않는다. (DOC-API-016)
+// 같은 처리 시도의 콜백이 재전송될 수 있으므로 이미 반영한 결과는 다시 처리하지 않는다. (AI-API-006)
 ```
 
-## 주석 규칙
-- 주석은 한글로 씁니다
-- 코드를 읽으면 알 수 있는 "무엇"은 쓰지 않고, "왜"만 씁니다. 예: 기획 의도, 예외 처리 이유, 명세서와 다르게 한 이유
-- 근거가 노션에 있으면 ID를 남깁니다. 예: `// 무료 힌트는 가입 시각 기준 24시간마다 충전 (GAM-007)`
-- Javadoc은 service의 public 메서드 중 이름만으로 규칙을 알 수 없는 것에만 씁니다. controller, DTO, 엔티티, getter에는 쓰지 않습니다
-- 코드를 바꾸면 관련 주석도 함께 고칩니다. 지운 코드를 주석으로 남기지 않습니다
+### Javadoc 작성 원칙
 
-## 데이터베이스
-- 모든 테이블(ai 서버가 쓰는 청크·임베딩 테이블 포함)은 이 저장소의 Flyway 마이그레이션으로 관리합니다. 테이블 생성 SQL만 관리하고 AI 처리는 하지 않습니다
-- 이미 적용된 마이그레이션 파일은 수정하지 말고 새 파일을 추가합니다
-- `ddl-auto`는 `validate`입니다. `update`, `create`는 쓰지 않습니다
-- 테이블·컬럼 이름은 ERD를 따릅니다
+- Service의 public 메서드 중 이름과 파라미터만으로 업무 규칙을 알기 어려운 경우에만 작성한다.
+- 호출 전제 조건, 반환값의 의미, 주요 예외를 필요한 범위에서 설명한다. 추가 설명이 필요한 경우에만 `@param`, `@return`, `@throws`를 사용한다.
+- Controller, DTO, Entity, getter에는 Javadoc을 작성하지 않는다.
 
-## 설정과 비밀값
-- `application.yaml`(공통) + `application-local.yaml` + `application-prod.yaml`
-- 비밀값은 `.env` 또는 환경 변수로만 넣고 `${VAR_NAME}`으로 참조합니다. yaml에 실제 값을 쓰지 않습니다
-- 새 환경 변수를 추가하면 `.env.example`에도 이름을 추가합니다
-- `.env`, 키, 토큰을 커밋하거나 로그에 출력하지 않습니다
+### TODO 및 FIXME
 
-## AI 서버 연동
-- 업로드 PDF 쪽수·텍스트 유무 확인은 이 저장소에서 합니다. 업로드 API가 413 `PDF_PAGE_LIMIT_EXCEEDED`, 422 `PDF_TEXT_UNREADABLE`을 바로 응답해야 하기 때문입니다. 텍스트 추출 결과는 저장하지 않습니다
-- 파일 용량: multipart 상한 50MB, 무료 10MB·유료 50MB는 `app.document.*` 값으로 service에서 검사해 413 `FILE_TOO_LARGE`
-- 채팅 답변과 주관식 채점은 동기, 자료 분석과 수확제 생성은 비동기
-- 3회 실패 시 503을 반환합니다
-- 콜백: `/internal/v1/ai-callbacks/document-processing`. 서비스 토큰(비어 있으면 거부)과 처리 시도 ID를 확인합니다
-- ai 서버는 결과를 PostgreSQL에 먼저 저장한 뒤 콜백합니다. 콜백과 10분 주기 재확인은 같은 처리 시도 ID로 한 번만 반영합니다
+- 추후 구현할 사항은 `TODO`, 확인된 결함은 `FIXME`로 표시한다. 필요한 작업과 이유를 구체적으로 적고 관련 명세 ID가 있으면 함께 남긴다.
+- 현재 범위의 필수 구현을 TODO로 대체하지 않는다. 해결한 TODO와 FIXME는 제거한다.
 
-## 작업 경계
-먼저 확인받을 것
-- DB 스키마 변경(마이그레이션 추가), API 계약(경로·요청·응답·ErrorCode) 변경, 의존성 추가·버전 변경
-- 새 도메인 추가, 보안 설정 변경
+### 주석 관리 원칙
 
-하지 말 것
-- `.env`, 키, 토큰 커밋
-- 노션에 없거나 확정되지 않은 기획을 임의로 구현
-- 적용된 마이그레이션 수정, 테스트 삭제·비활성화로 통과시키기
-- 요청받지 않은 도메인 코드 수정
+- 코드나 명세가 바뀌면 관련 주석도 갱신한다. 삭제한 코드를 주석으로 남기지 않고 임시 디버깅 코드와 주석은 작업 완료 전에 제거한다.
+- 작성자, 작성 일자, 수정 이력은 Git으로 관리한다. AI 에이전트의 작업 과정, 대화 내용, 작업 요청 문구는 코드에 남기지 않는다.
+- 비밀번호, API 키, 토큰, 개인정보는 주석에 작성하지 않는다.
+
+## 11. 데이터베이스
+
+- PostgreSQL과 Spring Data JPA를 사용한다. 청크·임베딩 테이블을 포함한 PostgreSQL 스키마는 Backend의 Flyway로 관리한다.
+- **DB 담당자만 마이그레이션 SQL을 작성하고 버전을 관리한다.** 이미 적용한 파일은 수정하거나 삭제하지 않는다.
+- 기능 담당자는 스키마 변경이 필요하면 직접 SQL을 작성하지 않고 [DB 변경 요청 양식](docs/database-convention.md#2-데이터베이스-변경-요청)에 따라 사용자에게 필요한 변경과 영향을 알린다.
+- ERD와 실제 스키마의 불일치, JPA 설정, 데이터 정합성 및 검증은 [데이터베이스 관리 규칙](docs/database-convention.md)을 따른다.
+
+## 12. 설정 및 비밀값 관리
+
+### 환경별 설정
+
+- 공통 설정은 `application.yaml`, 로컬 설정은 `application-local.yaml`, 운영 설정은 `application-prod.yaml`에서 관리한다. 기본 프로필은 `local`로 유지한다.
+- 로컬 DB 접속 변수 5개는 `.env`와 `.env.example`에 추가하지 않는다. 변수 목록과 실행 환경별 주입 방법은 [개발 DB로 실행하기](README.md#개발-db로-실행하기)를 따른다.
+- 그 외 로컬 환경 변수는 `.env`에서 관리한다. 변수를 추가하거나 이름을 변경하면 `.env.example`과 관련 문서를 함께 갱신한다. 예시 파일에는 실제 비밀값을 넣지 않는다.
+- 운영 환경의 필수 설정은 배포 환경에서 주입하고 YAML에서 `${VAR_NAME}` 형식으로 참조한다. 운영 필수값에 임의의 기본값을 지정하지 않는다.
+
+### DB 연결 문제 진단
+
+- 실행 방법은 [README](README.md)를 따른다. 연결에 실패하면 실제 실행 환경과 활성 프로필, 환경 변수 설정 여부, DB 실행 상태와 연결 가능 여부를 확인한다. 변수 값은 출력하지 않는다.
+- 연결 오류를 우회하려고 접속 정보를 코드나 YAML에 직접 작성하거나 개인의 IntelliJ 실행 구성, 환경 변수, 기존 `.env`를 임의로 변경하지 않는다.
+
+### 비밀값 보호 및 팀 공유
+
+- 실제 비밀값이 포함된 파일과 개인 실행 설정은 커밋하지 않는다. 비밀번호, API 키, 인증 헤더, 토큰, DB 접속 정보와 개인정보를 로그, 오류 응답, 문서, 커밋 메시지 및 PR 본문에 노출하지 않는다.
+- 환경 변수 주입이나 DB 연결과 관련된 오류 또는 설정 문제를 발견하면 팀원에게 공유한다. 실행 환경, 증상, 재현 조건, 확인한 원인과 대응 방법을 정리하고 미확인 사항은 구분한다. 진단 정보에는 변수 이름과 설정 여부만 포함하고 실제 값은 제외한다.
+- AI 에이전트는 팀 공유용 초안을 사용자에게 먼저 제시한다. 메시지 전송이나 Notion 등록은 사용자 승인 후 진행한다. 해결 후 검증 결과와 리포트 등록은 [에러 리포트 작성 원칙](docs/error-report.md)을 따른다.
+
+## 13. AI 서버 연동
+
+- 업로드 시 Backend에서 PDF 쪽수와 텍스트 추출 가능 여부를 검사한다. 쪽수 초과 시 413 `PDF_PAGE_LIMIT_EXCEEDED`, 텍스트 추출 불가 시 422 `PDF_TEXT_UNREADABLE`을 반환한다. 검증용 추출 결과는 저장하지 않는다.
+- 파일당 상한은 `spring.servlet.multipart.max-file-size`를 따르고 회원 유형별 한도는 Service에서 `app.document.*`로 검사한다. 용량을 초과하면 413 `FILE_TOO_LARGE`를 반환한다.
+- 채팅 답변과 주관식 채점은 동기로, 자료 분석과 수확제 콘텐츠 생성은 비동기로 처리한다.
+- AI 서버 호출의 재시도 횟수는 `app.ai.max-retries` 설정을 따른다.
+- 동기 요청이 최종 실패하면 해당 API 명세서에 정의된 HTTP 상태 코드와 ErrorCode를 반환한다.
+- 비동기 요청의 처리 실패는 해당 명세에 정의된 처리 상태 및 재시도 정책에 따라 관리한다.
+- `/internal/v1/ai-callbacks/document-processing`에서 서비스 토큰과 처리 시도 ID를 확인한다. 토큰이 비어 있으면 요청을 거부한다.
+- AI 서버는 결과를 PostgreSQL에 저장한 뒤 콜백을 보낸다. Backend는 콜백과 10분 주기 재확인 결과를 같은 처리 시도 ID에 대해 한 번만 반영한다.
+
+<a id="작업-경계"></a>
+
+## 14. 작업 경계
+
+### 사전 승인이 필요한 작업
+
+- 새 도메인 추가, 보안 설정 변경, 의존성 추가·삭제·버전 변경
+- 기존 API의 경로, 요청·응답 형식, 상태 코드, ErrorCode 또는 서버 간 데이터 전달 방식 변경
+- 다른 담당자의 API·도메인 코드 추가, 수정, 이동 및 삭제
+- 공통 코드(`global/`, `integration/`), 여러 도메인이 사용하는 클래스·메서드 및 다른 담당자에게 영향을 주는 공통 설정 변경
+- DB 스키마 변경 및 마이그레이션 추가. 승인 후에도 SQL은 DB 담당자만 작성하며, 기능 담당자는 [DB 변경 요청 절차](docs/database-convention.md#2-데이터베이스-변경-요청)를 따른다.
+
+### 금지 사항
+
+- `.env`, 비밀번호, 키, 토큰 및 개인정보를 커밋하지 않는다.
+- Notion에 없거나 확정되지 않은 기획을 임의로 구현하지 않는다.
+- 이미 적용된 마이그레이션을 수정하거나 삭제하지 않는다.
+- 테스트를 통과시키기 위해 테스트를 삭제하거나 비활성화하지 않는다.
+- 요청 범위 밖의 도메인 코드를 변경하지 않는다.
 
 ### 다른 담당자 영역 수정 시 경고
-담당 범위는 노션 API 명세서의 담당자 기준입니다. 작업 중 다른 담당자의 API·도메인 코드나 공통 코드(`global/`, `integration/`)를 바꿔야 하면, 수정하기 전에 멈추고 아래 형식으로 경고한 뒤 사용자의 답을 기다립니다.
 
+#### 담당 범위 확인
+
+- 작업 대상의 기능 ID, API ID와 담당자를 Notion API 명세서에서 확인한다. 담당자별 목록은 [API별 브랜치명](docs/git-convention.md#4-api별-브랜치명)을 참고한다.
+- 담당자가 불분명하거나 여러 담당자의 영역이 겹치면 사용자에게 확인한다. 미배정 기능을 임의로 작업 범위에 포함하지 않는다.
+
+#### 작업 원칙
+
+- 다른 담당자의 코드와 공통 코드는 필요한 범위에서 조회·분석할 수 있다. 기존 메서드나 인터페이스를 활용해 담당 범위 안에서 해결할 수 있는지 먼저 검토한다.
+- 다른 담당자의 영역이나 공통 코드 변경이 필요하면 수정 전에 아래 형식으로 안내하고 명시적인 승인을 받는다.
+- 이미 승인받은 범위는 다시 묻지 않는다. 범위가 확대되면 추가 변경 사항을 설명하고 확인한다.
+- 승인을 기다리는 동안 해당 변경과 이에 의존하는 작업만 보류한다. 독립적인 작업은 계속한다.
+
+#### 경고 양식
+
+```text
+⚠️ 다른 담당자 영역 수정 필요
+
+- 현재 작업과 관련 기능 ID·API ID:
+- 영향받는 담당자와 기능·API ID:
+- 수정 대상 파일:
+- 변경 사유와 예상 변경 내용:
+- 예상 영향 범위:
+- 담당 범위 안에서 가능한 대안:
+
+해당 범위까지 수정해도 될까요?
 ```
-⚠️ {담당자}의 {영역} 영역에 영향을 줄 수 있습니다.
 
-* 대상 파일: `{파일명}`
-* 변경 사유: {바꾸려는 이유}
-* 영향 범위: {담당자}의 {API ID} {영향받는 기능}
+#### 경고 예시
 
-{수정 대상}까지 수정해도 될까요?
+아래는 자료 접근 권한 검증이 필요한 가상의 상황이다. 실제 안내에는 확인한 담당 영역과 파일명을 사용한다.
+
+```text
+⚠️ 다른 담당자 영역 수정 필요
+
+- 현재 작업과 관련 기능 ID·API ID: 딸 챗봇 질문(REL-003, REL-API-002)
+- 영향받는 담당자와 기능·API ID: 학습 자료 담당자, 학습 자료 업로드(DOC-API-012)
+- 수정 대상 파일: DocumentService.java
+- 변경 사유와 예상 변경 내용: 챗봇 검색 범위를 제한하기 위해 회원이 접근할 수 있는 자료 ID 조회 메서드 추가
+- 예상 영향 범위: 자료 조회 로직과 챗봇 검색 요청. 기존 업로드 응답 형식은 유지
+- 담당 범위 안에서 가능한 대안: 기존 조회 메서드로 접근 가능한 자료를 구분할 수 없어 재사용하기 어려움
+
+DocumentService.java에 조회 메서드를 추가해도 될까요?
 ```
 
-예시
+### 다른 담당자 협의 및 확인 요청
+
+#### 담당자 표기 원칙
+
+- 수정 전 경고와 협의 요청에는 성명 대신 담당 영역을 사용한다. 예를 들어 `학습 자료 담당자님`으로 부른다.
+- 같은 영역의 담당자를 구분해야 할 때만 성과 담당 영역을 함께 쓴다. 예를 들어 `학습 자료 담당 권 님`으로 표기한다.
+- 담당자를 확인할 수 없으면 추측하지 않는다. 디스코드 멘션은 사용자가 직접 지정한다.
+
+#### 요청 방법
+
+- 구현 여부, 진행 상태, 선행 기능이나 기존 메서드의 사용 가능 여부를 물을 때는 기능 확인 양식을 사용한다.
+- 담당 범위가 겹치거나 공통 코드, API 계약, 서버 간 연동 방식 또는 명세 해석을 함께 결정해야 할 때는 구현 방식 협의 양식을 사용한다.
+- DB 스키마 변경은 [DB 변경 요청 양식](docs/database-convention.md#2-데이터베이스-변경-요청)을 따른다.
+- 사용자에게는 협의가 필요한 이유와 작업에 미치는 영향을 설명한다. 팀원에게 전달할 메시지는 디스코드에 바로 복사할 수 있도록 별도의 Markdown 코드 블록으로 제공한다.
+- 확인한 사실과 제안을 구분하고 해당 없는 항목은 생략한다. 사용자가 명시적으로 요청하지 않으면 메시지를 전송하지 않는다.
+
+#### 기능 확인 요청 양식
+
+```markdown
+📌 기능 확인 요청
+
+{담당 영역} 담당자님, 확인 부탁드립니다.
+
+- 현재 작업 및 관련 기능 ID·API ID:
+- 확인이 필요한 사항:
+- 확인이 필요한 이유:
+
+{담당자가 답변할 수 있는 구체적인 질문}
 ```
-⚠️ B 담당자의 자료 업로드 영역에 영향을 줄 수 있습니다.
 
-* 대상 파일: `DocumentService.java`
-* 변경 사유: 과목 진도 조회 메서드 추가
-* 영향 범위: B 담당자의 GAM-003 업로드 로직
+#### 구현 방식 협의 요청 양식
 
-DocumentService까지 수정해도 될까요?
+```markdown
+🤝 구현 방식 협의 요청
+
+{담당 영역} 담당자님, 아래 구현 방식에 대해 의견 부탁드립니다.
+
+- 현재 작업 및 관련 기능 ID·API ID:
+- 대상 파일 또는 영역:
+- 확인한 상황:
+- 제안하는 변경 사항:
+- 예상 영향 범위:
+- 가능한 대안:
+
+{함께 결정할 사항에 대한 구체적인 질문}
 ```
 
-## Git
-노션 Ground Rule의 컨벤션을 따릅니다 (팀 합의 후 확정 예정). 전체 규칙과 API별 브랜치명은 `docs/git-convention.md` 참고.
+#### 협의 결과 반영
+
+- 답변을 기다리는 동안 협의 결과에 의존하는 작업만 보류하고 독립적인 작업은 계속한다.
+- 사용자가 전달한 협의 결과가 기존 명세와 다르면 차이와 영향 범위, 갱신이 필요한 문서를 안내한다.
+- 답변이 없으면 합의한 것으로 간주하지 않는다. 팀원과 협의한 뒤에도 다른 담당자 영역을 수정할 때는 위의 사용자 승인 절차를 따른다.
+
+### 기존 작업 내용 보호
+
+- 수정 전에 최신 파일 내용과 Git 변경 상태를 확인한다. 사용자의 편집 내용과 기존 미커밋 변경 사항을 보존한다.
+- 작업 도중 파일이 바뀌면 다시 읽고 필요한 부분만 수정한다. 요청과 무관한 이동, 삭제, 일괄 포맷 변경을 하지 않는다.
+- 기존 변경 사항과 충돌하면 임의로 덮어쓰거나 되돌리지 않는다. 충돌 위치와 원인, 해결 방법을 사용자에게 안내한다.
+
+## 15. Git 및 협업 규칙
+
+커밋, PR 작성, 코드 리뷰, 머지와 브랜치 운영의 상세 기준은 [Git 컨벤션](docs/git-convention.md)을 따른다.
+
+### Git 작업 원칙
+
+- 커밋, 푸시, PR 생성 및 머지는 사용자가 요청한 범위에서만 수행한다.
+- 커밋 전에 변경 파일과 스테이징된 내용을 확인한다. 현재 작업과 무관한 변경은 스테이징하거나 커밋하지 않는다. 기존 스테이징을 임의로 해제하거나 변경하지 않는다.
+- 커밋과 PR에는 실제 작업과 검증 결과만 기록한다. 실행하지 못한 테스트는 사유를 적는다.
+
+### 커밋 및 PR 제안과 실행
+
+- 한 가지 목적의 변경이 마무리되면 AI 에이전트가 먼저 대상 파일과 커밋 메시지를 제시하고 커밋할지 물어볼 수 있다.
+- 리뷰할 준비가 되면 검증 결과와 미검증 사항, PR 제목 및 병합 방향을 안내하고 PR을 생성할지 물어볼 수 있다. 이미 사용자가 보류하거나 거절한 제안은 작업 상황이 달라지기 전까지 반복하지 않는다.
+- 사용자가 “커밋할 거야”, “PR 해야겠다”처럼 계획을 말하면 해당 작업에 맞춰 커밋 메시지 또는 PR 제목·본문과 병합 방향을 제안한다. 계획을 실행 요청으로 해석하지 않는다.
+- 제안과 초안 작성에는 현재 브랜치, 로컬 변경 사항과 커밋 이력을 사용한다. 이 과정에서 GitHub를 조회하거나 `git fetch`, `git pull`, `git push`를 실행하지 않는다.
+- 사용자가 실행을 명시적으로 요청하거나 제안에 동의하면 해당 단계만 수행한다. 커밋 승인은 푸시나 PR 생성까지 포함하지 않으며, PR 생성 승인은 머지까지 포함하지 않는다.
+
+### Git 작업 시 주의 사항
+
+- 명시적인 승인 없이 강제 푸시, 커밋 이력 변경, 브랜치 삭제 또는 기존 변경 사항을 유실할 수 있는 명령(`git reset --hard`, `git clean -fd` 등)을 실행하지 않는다.
+- 다른 팀원의 브랜치에 임의로 커밋하거나 푸시하지 않는다.
+- 머지 충돌이 발생하면 양쪽 변경 내용과 영향 범위를 확인한다. 다른 담당자의 변경을 임의로 제거하지 않고 [머지 규칙](docs/git-convention.md#머지-규칙)을 따른다.
 
 ### 커밋과 PR 제목
 
-- 커밋 첫 줄과 PR 제목은 모두 `타입: 한글 작업 내용` 형식으로 씁니다. 타입 뒤에는 변경한 기능이나 작업 내용만 적습니다.
-- 제목에 `API`라는 단어나 기능 ID·API ID를 넣지 않습니다. 관련 ID와 명세 링크는 PR 본문의 `명세` 항목에 적습니다.
-- 타입은 `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `revert`, `del` 중에서 고릅니다.
-- 예시 — `feat: 학습 자료 업로드 추가`, `docs: 브랜치와 제목 작성 규칙 정리`
+- 커밋 첫 줄과 PR 제목은 `타입: 한글 작업 내용` 형식으로 작성한다. 제목에 `API`라는 단어, 기능 ID 또는 API ID를 넣지 않는다.
+- 관련 ID와 명세 링크는 PR 본문의 `명세` 항목에 적는다. 타입과 예시는 [커밋 규칙](docs/git-convention.md#1-커밋-규칙), 본문 양식은 [PR 규칙](docs/git-convention.md#2-pr-규칙)을 참고한다.
 
 ### 브랜치 규칙
 
-- **API 명세 1개당 작업 브랜치를 최소 1개 생성합니다.** 서로 다른 API는 각각 별도 브랜치에서 작업합니다.
-- 최신 `develop`에서 작업 브랜치를 만들고 GitHub PR을 통해 `develop`에 병합합니다. `main`에는 직접 커밋하지 않습니다.
-- `main`은 최종 구현 완료 시 `develop`에서 한 번만 머지합니다. 그 전까지 모든 작업은 `develop`에 병합합니다.
-- **병합한 브랜치는 재사용하지 않습니다.** 같은 API라도 병합 후 추가 구현, 오류 수정, 리팩토링 등 후속 작업을 할 때마다 최신 `develop`에서 새 이름으로 브랜치를 만듭니다.
-- 브랜치명은 `타입/도메인-작업내용` 형식으로 작성하고 영문 소문자와 하이픈을 사용합니다.
-  - `feature`: 새 기능(API) 구현
-  - `fix`: 머지 후 오류 수정
-  - `refactor`: 동작을 유지하는 코드 구조 개선
-  - `docs/`는 `AGENTS.md`, `README.md`, `docs/` 등 문서만 수정할 때 씁니다. 에이전트 작업 지침이나 개발 환경 설정 방법을 문서로 정리할 때도 `docs/`를 씁니다.
-  - `chore/`는 개발 도구나 프로젝트의 실제 설정을 변경하는 등 유지보수 작업에 씁니다.
+- `main`과 `develop`에 직접 커밋하거나 푸시하지 않는다. 최신 `develop`에서 작업 브랜치를 만들고 GitHub PR을 통해 `develop`에 병합한다.
+- 최초 구현은 내부 처리 기능을 포함해 API ID별로 분리한다. 병합한 브랜치는 재사용하지 않는다. 여러 API의 중복 로직을 분리할 때는 [공통 리팩토링 규칙](docs/git-convention.md#공통-리팩토링)을 따른다.
+- 브랜치 타입, 이름 형식과 예시는 [브랜치 규칙](docs/git-convention.md#3-브랜치-규칙)을, 최초 구현에 지정된 이름은 [API별 브랜치명](docs/git-convention.md#4-api별-브랜치명)을 따른다.
 
-### 브랜치명 예시
+### 작업 브랜치 확인
 
-| 브랜치명 | 설명 |
-| --- | --- |
-| `main` | 최종 결과물 (최종 구현 완료 시 1회 머지) |
-| `develop` | 개발 기간 동안 모든 작업을 병합하는 통합 브랜치 |
-| `feature/auth-login` | 이메일 로그인 API |
-| `feature/auth-signup` | 회원가입 API |
-| `feature/document-upload` | 학습 자료 업로드 API (GAM-003) |
-| `feature/document-status` | 자료 처리 상태 조회 API (GAM-008) |
-| `feature/activity-quiz` | 퀴즈 출제 API |
-| `feature/festival-play` | 수확제 종목 진행 API |
-| `feature/activity-quiz-submit` | 퀴즈 제출·채점 API |
-| `fix/document-file-size` | 머지 후 업로드 용량 검사 오류 수정 |
-| `refactor/schedule-service` | 일정 서비스 코드 리팩토링 |
-| `docs/readme` | README 수정 |
-| `docs/update-agents-md` | AGENTS.md 작업 지침과 관련 문서 수정 |
-| `chore/project-config` | 프로젝트 환경 설정 |
+- 구현 전에 현재 브랜치, 미커밋 변경 사항과 작업 대상 API를 확인한다. 최초 구현은 지정 브랜치명과 대조하고, 후속 작업은 해당 API와 작업 목적을 기준으로 판단한다.
+- 브랜치가 작업과 맞지 않으면 현재 브랜치, 대상 API, 권장 브랜치와 미커밋 변경 여부를 안내한다. `main`이나 `develop`에서 직접 구현을 요청받으면 별도 작업 브랜치 생성을 안내한다.
+- 사용자 요청 없이 브랜치를 생성하거나 전환하지 않는다. 브랜치를 맞추기 위해 기존 변경 사항을 임의로 커밋하거나 stash하지 않는다.
+
+### PR 생성 및 병합 대상 안내
+
+- 사용자가 PR 생성, PR 본문 작성 또는 작업 브랜치 푸시를 요청하면 PR의 병합 대상 브랜치를 안내한다.
+- 개발 기간에는 모든 작업 브랜치의 PR 대상을 `develop`으로 지정한다.
+- 사용자가 직접 PR을 생성하는 경우에도 Base(병합 대상)는 `develop`, Compare(작업 브랜치)는 현재 작업 브랜치로 설정하도록 안내한다.
+- AI 에이전트가 개발 기간에 PR을 직접 생성할 때는 Base를 `develop`으로 명시한다.
+- `main`을 대상으로 PR을 생성하려는 경우 최종 병합 단계인지 사용자에게 확인한다.
+- 전체 기능 구현과 통합 테스트를 완료한 뒤에만 `develop`에서 `main`으로 PR을 생성해 최종 1회 병합한다.
+- 기능 구현과 검증을 완료한 뒤 작업 결과를 보고할 때 실제 브랜치명을 사용해 `작업 브랜치 → develop` 형식으로 PR 병합 방향을 한 줄로 안내한다.
