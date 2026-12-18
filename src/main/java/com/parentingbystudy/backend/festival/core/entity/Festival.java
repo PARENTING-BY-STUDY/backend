@@ -58,4 +58,40 @@ public class Festival {
     @Enumerated(EnumType.STRING)
     @Column(name = "content_failure_step", length = 24)
     private FestivalFailureStep contentFailureStep;
+
+    public static Festival startSelection(
+            Long daughterId,
+            int gameYear,
+            FestivalEventKind eventKind,
+            FestivalContentState initialContentState
+    ) {
+        return Festival.builder()
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .eventKind(eventKind)
+                .festivalState(FestivalState.IN_PROGRESS)
+                .contentState(initialContentState)
+                .contentRetryCount(0)
+                .build();
+    }
+
+    public boolean hasSelectedEvent() {
+        return eventKind != null || festivalState == FestivalState.IN_PROGRESS;
+    }
+
+    public Festival selectEvent(FestivalEventKind selectedEventKind, FestivalContentState initialContentState) {
+        return toBuilder()
+                .eventKind(selectedEventKind)
+                .festivalState(FestivalState.IN_PROGRESS)
+                .contentState(initialContentState)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    public Festival withFestivalId(Long assignedFestivalId) {
+        return toBuilder()
+                .festivalId(assignedFestivalId)
+                .build();
+    }
 }
