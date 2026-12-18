@@ -1,20 +1,61 @@
 package com.parentingbystudy.backend.festival.core.entity;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
-// ERD tbl_festival 대응 모델. 초기 Flyway 스키마 머지 후 JPA @Entity 매핑 전환 예정
+@Entity
+@Table(name = "tbl_festival")
 @Getter
-@Builder
+@Builder(toBuilder = true)
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class Festival {
 
-    private final Long festivalId;
-    private final Long daughterId;
-    private final int gameYear;
-    private final FestivalEventKind eventKind;
-    private final FestivalState festivalState;
-    private final FestivalContentState contentState;
-    private final int contentRetryCount;
-    private final String contentFailureReason;
-    private final FestivalFailureStep contentFailureStep;
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "festival_id", nullable = false)
+    private Long festivalId;
+
+    @Column(name = "daughter_id", nullable = false)
+    private Long daughterId;
+
+    @JdbcTypeCode(SqlTypes.SMALLINT)
+    @Column(name = "game_year", nullable = false, columnDefinition = "smallint")
+    private int gameYear;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "event_kind", length = 24)
+    private FestivalEventKind eventKind;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "festival_state", nullable = false, length = 24)
+    private FestivalState festivalState;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "content_state", length = 24)
+    private FestivalContentState contentState;
+
+    @JdbcTypeCode(SqlTypes.SMALLINT)
+    @Column(name = "content_retry_count", nullable = false, columnDefinition = "smallint")
+    private int contentRetryCount;
+
+    @Column(name = "content_failure_reason", columnDefinition = "text")
+    private String contentFailureReason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "content_failure_step", length = 24)
+    private FestivalFailureStep contentFailureStep;
 }

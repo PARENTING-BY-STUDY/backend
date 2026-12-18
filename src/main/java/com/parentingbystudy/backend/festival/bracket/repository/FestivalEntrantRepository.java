@@ -2,11 +2,9 @@ package com.parentingbystudy.backend.festival.bracket.repository;
 
 import com.parentingbystudy.backend.festival.bracket.entity.FestivalEntrant;
 import java.util.List;
+import org.springframework.data.jpa.repository.JpaRepository;
 
-// ERD tbl_festival_entrant 조회·저장 경계
-public interface FestivalEntrantRepository {
+public interface FestivalEntrantRepository extends JpaRepository<FestivalEntrant, Long> {
 
     List<FestivalEntrant> findByFestivalIdOrderBySeedNoAsc(Long festivalId);
-
-    List<FestivalEntrant> saveAll(List<FestivalEntrant> entrants);
 }

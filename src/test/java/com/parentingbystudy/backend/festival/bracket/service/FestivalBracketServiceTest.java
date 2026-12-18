@@ -2,6 +2,11 @@ package com.parentingbystudy.backend.festival.bracket.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.parentingbystudy.backend.festival.bracket.entity.BracketRound;
 import com.parentingbystudy.backend.festival.bracket.entity.FestivalEntrant;
@@ -10,17 +15,21 @@ import com.parentingbystudy.backend.festival.bracket.entity.FestivalMatchSide;
 import com.parentingbystudy.backend.festival.bracket.entity.FestivalMatchSideResult;
 import com.parentingbystudy.backend.festival.bracket.entity.FestivalMatchState;
 import com.parentingbystudy.backend.festival.bracket.entity.FestivalOpponent;
-import com.parentingbystudy.backend.festival.bracket.repository.DefaultFestivalEntrantRepository;
-import com.parentingbystudy.backend.festival.bracket.repository.DefaultFestivalMatchRepository;
-import com.parentingbystudy.backend.festival.bracket.repository.DefaultFestivalMatchSideRepository;
-import com.parentingbystudy.backend.festival.bracket.repository.DefaultFestivalOpponentRepository;
+import com.parentingbystudy.backend.festival.bracket.repository.FestivalEntrantRepository;
+import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchRepository;
+import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchSideRepository;
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalOpponentRepository;
 import com.parentingbystudy.backend.festival.result.entity.FestivalPlace;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,10 +55,10 @@ class FestivalBracketServiceTest {
         };
 
         bracketService = new FestivalBracketService(
-                new DefaultFestivalOpponentRepository(),
-                new DefaultFestivalEntrantRepository(),
-                new DefaultFestivalMatchRepository(),
-                new DefaultFestivalMatchSideRepository(),
+                inMemoryOpponentRepository(defaultOpponents()),
+                inMemoryEntrantRepository(),
+                inMemoryMatchRepository(),
+                inMemoryMatchSideRepository(),
                 deterministicRandomizer
         );
     }
@@ -176,14 +185,14 @@ class FestivalBracketServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.INVALID_INPUT);
 
-        FestivalOpponentRepository insufficientOpponents = () -> List.of(
+        FestivalOpponentRepository insufficientOpponents = inMemoryOpponentRepository(List.of(
                 FestivalOpponent.builder().opponentId(1).displayName("상대 1").build()
-        );
+        ));
         FestivalBracketService serviceWithFewOpponents = new FestivalBracketService(
                 insufficientOpponents,
-                new DefaultFestivalEntrantRepository(),
-                new DefaultFestivalMatchRepository(),
-                new DefaultFestivalMatchSideRepository(),
+                inMemoryEntrantRepository(),
+                inMemoryMatchRepository(),
+                inMemoryMatchSideRepository(),
                 new DefaultFestivalBracketRandomizer()
         );
         assertThatThrownBy(() -> serviceWithFewOpponents.generateBracket(301L))
@@ -219,5 +228,120 @@ class FestivalBracketServiceTest {
                         .anyMatch(side -> Objects.equals(side.getEntrantId(), daughterId)))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private List<FestivalOpponent> defaultOpponents() {
+        return List.of(
+                FestivalOpponent.builder().opponentId(1).displayName("상대 1").build(),
+                FestivalOpponent.builder().opponentId(2).displayName("상대 2").build(),
+                FestivalOpponent.builder().opponentId(3).displayName("상대 3").build(),
+                FestivalOpponent.builder().opponentId(4).displayName("상대 4").build(),
+                FestivalOpponent.builder().opponentId(5).displayName("상대 5").build(),
+                FestivalOpponent.builder().opponentId(6).displayName("상대 6").build(),
+                FestivalOpponent.builder().opponentId(7).displayName("상대 7").build()
+        );
+    }
+
+    private FestivalOpponentRepository inMemoryOpponentRepository(List<FestivalOpponent> opponents) {
+        FestivalOpponentRepository repository = mock(FestivalOpponentRepository.class);
+        when(repository.findAll()).thenReturn(opponents);
+        return repository;
+    }
+
+    @SuppressWarnings("unchecked")
+    private FestivalEntrantRepository inMemoryEntrantRepository() {
+        AtomicLong sequence = new AtomicLong(1L);
+        Map<Long, List<FestivalEntrant>> storeByFestivalId = new ConcurrentHashMap<>();
+        FestivalEntrantRepository repository = mock(FestivalEntrantRepository.class);
+
+        when(repository.findByFestivalIdOrderBySeedNoAsc(anyLong())).thenAnswer(invocation -> {
+            Long festivalId = invocation.getArgument(0);
+            return storeByFestivalId.getOrDefault(festivalId, List.of()).stream()
+                    .sorted(Comparator.comparingInt(FestivalEntrant::getSeedNo))
+                    .toList();
+        });
+        when(repository.saveAll(any(Iterable.class))).thenAnswer(invocation -> {
+            Iterable<FestivalEntrant> entrants = invocation.getArgument(0);
+            List<FestivalEntrant> saved = new ArrayList<>();
+            Long festivalId = null;
+            for (FestivalEntrant entrant : entrants) {
+                festivalId = entrant.getFestivalId();
+                Long id = entrant.getEntrantId() != null ? entrant.getEntrantId() : sequence.getAndIncrement();
+                saved.add(FestivalEntrant.builder()
+                        .entrantId(id)
+                        .festivalId(entrant.getFestivalId())
+                        .opponentId(entrant.getOpponentId())
+                        .seedNo(entrant.getSeedNo())
+                        .build());
+            }
+            if (festivalId != null) {
+                List<FestivalEntrant> sorted = saved.stream()
+                        .sorted(Comparator.comparingInt(FestivalEntrant::getSeedNo))
+                        .toList();
+                storeByFestivalId.put(festivalId, sorted);
+                return sorted;
+            }
+            return List.of();
+        });
+        return repository;
+    }
+
+    private FestivalMatchRepository inMemoryMatchRepository() {
+        AtomicLong sequence = new AtomicLong(1L);
+        Map<Long, FestivalMatch> storeById = new ConcurrentHashMap<>();
+        FestivalMatchRepository repository = mock(FestivalMatchRepository.class);
+
+        when(repository.findByFestivalId(anyLong())).thenAnswer(invocation -> {
+            Long festivalId = invocation.getArgument(0);
+            return storeById.values().stream()
+                    .filter(match -> Objects.equals(match.getFestivalId(), festivalId))
+                    .sorted(Comparator.comparing((FestivalMatch m) -> m.getBracketRound().ordinal())
+                            .thenComparingInt(FestivalMatch::getPositionNo))
+                    .toList();
+        });
+        when(repository.findById(anyLong())).thenAnswer(invocation ->
+                Optional.ofNullable(storeById.get(invocation.getArgument(0))));
+        when(repository.save(any(FestivalMatch.class))).thenAnswer(invocation -> {
+            FestivalMatch match = invocation.getArgument(0);
+            Long id = match.getMatchId() != null ? match.getMatchId() : sequence.getAndIncrement();
+            FestivalMatch persisted = match.toBuilder().matchId(id).build();
+            storeById.put(id, persisted);
+            return persisted;
+        });
+        return repository;
+    }
+
+    @SuppressWarnings("unchecked")
+    private FestivalMatchSideRepository inMemoryMatchSideRepository() {
+        Map<Long, List<FestivalMatchSide>> storeByMatchId = new ConcurrentHashMap<>();
+        FestivalMatchSideRepository repository = mock(FestivalMatchSideRepository.class);
+
+        when(repository.findByMatchIdIn(anyList())).thenAnswer(invocation -> {
+            List<Long> matchIds = invocation.getArgument(0);
+            List<FestivalMatchSide> result = new ArrayList<>();
+            for (Long matchId : matchIds) {
+                result.addAll(storeByMatchId.getOrDefault(matchId, List.of()));
+            }
+            return result;
+        });
+        when(repository.findByMatchIdOrderBySideNoAsc(anyLong())).thenAnswer(invocation ->
+                storeByMatchId.getOrDefault(invocation.getArgument(0), List.of()).stream()
+                        .sorted(Comparator.comparingInt(FestivalMatchSide::getSideNo))
+                        .toList());
+        when(repository.saveAll(any(Iterable.class))).thenAnswer(invocation -> {
+            Iterable<FestivalMatchSide> sides = invocation.getArgument(0);
+            List<FestivalMatchSide> list = new ArrayList<>();
+            sides.forEach(list::add);
+            if (list.isEmpty()) {
+                return List.of();
+            }
+            Long matchId = list.get(0).getMatchId();
+            List<FestivalMatchSide> sorted = list.stream()
+                    .sorted(Comparator.comparingInt(FestivalMatchSide::getSideNo))
+                    .toList();
+            storeByMatchId.put(matchId, sorted);
+            return sorted;
+        });
+        return repository;
     }
 }

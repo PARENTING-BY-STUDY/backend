@@ -250,8 +250,10 @@ public class FestivalBracketService {
                 .toList();
 
         Map<Long, List<FestivalMatchSide>> sidesByMatchId = new LinkedHashMap<>();
-        for (FestivalMatchSide side : matchSideRepository.findByMatchIdIn(matchIds)) {
-            sidesByMatchId.computeIfAbsent(side.getMatchId(), key -> new ArrayList<>()).add(side);
+        if (!matchIds.isEmpty()) {
+            for (FestivalMatchSide side : matchSideRepository.findByMatchIdIn(matchIds)) {
+                sidesByMatchId.computeIfAbsent(side.getMatchId(), key -> new ArrayList<>()).add(side);
+            }
         }
 
         BracketRound currentRound = matches.stream()
