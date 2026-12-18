@@ -2,11 +2,11 @@ package com.parentingbystudy.backend.festival.core.controller;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.BDDMockito.given;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.parentingbystudy.backend.auth.service.SessionService;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventItemResponse;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventsResponse;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalResultResponse;
@@ -15,21 +15,24 @@ import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.error.ErrorResponse;
 import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
+import com.parentingbystudy.backend.global.security.MemberPrincipal;
+import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.global.security.SecurityConfig;
+import com.parentingbystudy.backend.global.security.SecurityErrorWriter;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = FestivalEventController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({SecurityConfig.class, SecurityErrorWriter.class, GlobalExceptionHandler.class})
 class FestivalEventControllerTest {
 
     @Autowired
@@ -38,6 +41,17 @@ class FestivalEventControllerTest {
     @MockitoBean
     private FestivalEventQueryService festivalEventQueryService;
 
+    @MockitoBean
+    private SessionService sessionService;
+
+    @MockitoBean
+    private ResourceAccessService resourceAccessService;
+
+    @MockitoBean
+    private IdempotencyService idempotencyService;
+
+    private static final String TEST_AUTHORIZATION = "Bearer festival-test-token";
+
     private static final List<FestivalEventItemResponse> FOUR_EVENTS = List.of(
             new FestivalEventItemResponse("SPEED_BINGO", "스피드 빙고"),
             new FestivalEventItemResponse("PINPOINT", "핀포인트"),
@@ -45,12 +59,10 @@ class FestivalEventControllerTest {
             new FestivalEventItemResponse("WORD_PUZZLE", "워드 퍼즐")
     );
 
-    private Authentication userAuth(Long memberId) {
-        return new UsernamePasswordAuthenticationToken(
-                memberId,
-                null,
-                List.of(new SimpleGrantedAuthority("ROLE_USER"))
-        );
+    @BeforeEach
+    void authenticateMember() {
+        given(sessionService.authenticate("festival-test-token"))
+                .willReturn(new SessionService.AuthenticatedSession(new MemberPrincipal(10L, null), false));
     }
 
     @Test
@@ -68,7 +80,7 @@ class FestivalEventControllerTest {
                 ));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.festivalState").value("NOT_SELECTED"))
                 .andExpect(jsonPath("$.eligible").value(true))
@@ -96,7 +108,7 @@ class FestivalEventControllerTest {
                 ));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.festivalState").value("COMPLETED"))
                 .andExpect(jsonPath("$.selectedEvent").value("SPEED_BINGO"))
@@ -126,7 +138,7 @@ class FestivalEventControllerTest {
                 .willThrow(new BusinessException(ErrorCode.GAME_ACCESS_DENIED));
 
         mockMvc.perform(get("/v1/games/2/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.statusCode").value(403))
                 .andExpect(jsonPath("$.businessCode").value("GAME_ACCESS_DENIED"))
@@ -140,7 +152,7 @@ class FestivalEventControllerTest {
                 .willThrow(new BusinessException(ErrorCode.GAME_NOT_FOUND));
 
         mockMvc.perform(get("/v1/games/999/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.statusCode").value(404))
                 .andExpect(jsonPath("$.businessCode").value("GAME_NOT_FOUND"))
@@ -154,7 +166,7 @@ class FestivalEventControllerTest {
                 .willThrow(new BusinessException(ErrorCode.FESTIVAL_NOT_OPEN));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.statusCode").value(409))
                 .andExpect(jsonPath("$.businessCode").value("FESTIVAL_NOT_OPEN"))
@@ -172,7 +184,7 @@ class FestivalEventControllerTest {
                 ));
 
         mockMvc.perform(get("/v1/games/1/years/7/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.statusCode").value(400))
                 .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
@@ -183,7 +195,7 @@ class FestivalEventControllerTest {
     @DisplayName("경로 변수 타입이 올바르지 않으면 400 INVALID_INPUT과 fieldErrors를 반환한다")
     void returns400WhenPathVariableTypeMismatch() throws Exception {
         mockMvc.perform(get("/v1/games/abc/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.statusCode").value(400))
                 .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
@@ -197,7 +209,7 @@ class FestivalEventControllerTest {
                 .willThrow(new RuntimeException("sensitive db message"));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
-                        .with(authentication(userAuth(10L))))
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.statusCode").value(500))
                 .andExpect(jsonPath("$.businessCode").value("INTERNAL_SERVER_ERROR"))

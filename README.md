@@ -2,7 +2,7 @@
 
 **어쩌다 보니 공부로 육아 중**은 학습 자료로 만든 퀴즈와 활동 결과에 따라 딸의 성장과 진로가 달라지는 육성 게임입니다. Spring Boot 백엔드는 회원·게임 상태와 학습 기록을 관리하고 FastAPI에 자료 분석과 콘텐츠 생성을 요청하는 역할을 맡습니다.
 
-> **현재 개발 상태** · 로컬에서 서버 기동과 헬스 체크를 확인할 수 있는 초기 구성입니다. [SecurityConfig](src/main/java/com/parentingbystudy/backend/global/security/SecurityConfig.java)는 JWT 인증 구현 전까지 모든 요청을 허용합니다. 외부에 공개하거나 운영 데이터에 연결하지 마세요.
+> **현재 개발 상태** · 로컬에서 서버 기동과 헬스 체크를 확인할 수 있으며, [SecurityConfig](src/main/java/com/parentingbystudy/backend/global/security/SecurityConfig.java)에 JWT 인증 및 접근 권한 검사가 구현되어 있습니다. DB 스키마는 Flyway 초기 마이그레이션으로 관리하며, 후속 계정 API가 구현되면 전체 인증 흐름을 검증합니다.
 
 ## 처음 실행하기
 
@@ -72,14 +72,15 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 | 변수 | 설정 방법 |
 | --- | --- |
-| `JWT_SECRET` | 필수. JWT 서명용 비밀값을 32자 이상으로 설정합니다. |
+| `JWT_SECRET` | 필수. JWT 서명용 비밀값을 UTF-8 기준 32바이트 이상으로 설정합니다. |
+| `JWT_ABSOLUTE_TIMEOUT` | JWT의 최대 유효 시간입니다. 기본값은 `30d`이며, 유휴 세션 제한은 별도로 24시간 적용됩니다. |
 | `AI_BASE_URL` | 필수. 로컬 FastAPI 주소의 기본 예시는 `http://localhost:8000`입니다. |
 | `AI_SERVICE_TOKEN` | 필수. AI 서버에 설정한 서비스 토큰과 같은 값을 사용합니다. |
 | `CORS_ALLOWED_ORIGINS` | 허용할 화면 주소입니다. 기본값은 `http://localhost:5173`이며 여러 주소는 쉼표로 구분합니다. |
 | `UPLOAD_DIR` | 업로드 파일 저장 경로입니다. 기본값은 `./uploads`입니다. |
 | `DEV_ADMIN_EMAILS` | 디버그 기능용 계정 이메일 목록입니다. 여러 값은 쉼표로 구분합니다. |
 
-기본 프로필은 `local`입니다. [운영 프로필](src/main/resources/application-prod.yaml)은 `SPRING_PROFILES_ACTIVE=prod`로 선택하며 DB와 서비스 설정을 배포 환경에서 주입합니다. 운영 프로필 선택만으로 현재 임시 인증 설정이 바뀌지는 않습니다.
+기본 프로필은 `local`입니다. [운영 프로필](src/main/resources/application-prod.yaml)은 `SPRING_PROFILES_ACTIVE=prod`로 선택하며 DB와 서비스 설정을 배포 환경에서 주입합니다. 운영 프로필에서는 디버그 API가 비활성화됩니다.
 
 ## 테스트와 빌드
 
