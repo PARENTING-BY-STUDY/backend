@@ -119,6 +119,7 @@ class FestivalBracketJpaIntegrationTest {
 
         FestivalDaughterSnapshot snapshot = daughterReader.findById(daughterId).orElseThrow();
         assertThat(snapshot.memberId()).isEqualTo(memberId);
+        assertThat(snapshot.daughterName()).isEqualTo("하나");
         assertThat(snapshot.currentGameYear()).isEqualTo(2);
         assertThat(snapshot.currentGameMonth()).isEqualTo(3);
         assertThat(snapshot.runaway()).isFalse();

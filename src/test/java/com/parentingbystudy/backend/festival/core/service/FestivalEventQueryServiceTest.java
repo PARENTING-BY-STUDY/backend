@@ -48,7 +48,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("10월 진입 후 기록이 없으면 NOT_SELECTED와 4개 종목을 반환한다")
     void returnsNotSelectedWhenOctoberAndNoFestivalRecord() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
@@ -70,7 +70,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("DB 상태 PENDING은 API 응답 NOT_SELECTED로 변환한다")
     void mapsPendingStateToNotSelected() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 2, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 2, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 2))
                 .willReturn(Optional.of(Festival.builder()
                         .festivalId(100L)
@@ -91,7 +91,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("진행 중이고 콘텐츠 생성이 COMPLETED면 contentState를 READY로 반환한다")
     void mapsInProgressAndCompletedContentToReady() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(Festival.builder()
                         .festivalId(100L)
@@ -117,7 +117,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("진행 중이고 콘텐츠 생성이 FAILED면 failureReason을 함께 반환한다")
     void returnsFailureReasonWhenContentFailed() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(Festival.builder()
                         .festivalId(100L)
@@ -144,7 +144,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("10월 가출 중이면 기록이 없어도 RUNAWAY_ABSENT와 eligible=false를 반환한다")
     void returnsRunawayAbsentDuringOctoberRunaway() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, true)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, true)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
@@ -160,7 +160,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("지난 연차의 COMPLETED 기록은 10월이 아니어도 최종 결과와 함께 조회된다")
     void returnsCompletedPastYearResultOutsideOctober() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 3, 4, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 3, 4, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(Festival.builder()
                         .festivalId(101L)
@@ -205,7 +205,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("지난 연차의 SKIPPED와 RUNAWAY_ABSENT 기록은 10월이 아니어도 조회된다")
     void returnsSkippedAndRunawayAbsentOutsideOctober() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 3, 2, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 3, 2, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(Festival.builder()
                         .festivalId(102L)
@@ -248,7 +248,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("다른 회원의 딸이면 403 GAME_ACCESS_DENIED 예외를 던진다")
     void throwsGameAccessDeniedWhenDifferentMember() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 20L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 20L, "하나", 1, 10, false)));
 
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 1L, 1))
                 .isInstanceOf(BusinessException.class)
@@ -260,7 +260,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("현재 10월이 아니고 미종료 연차면 409 FESTIVAL_NOT_OPEN 예외를 던진다")
     void throwsFestivalNotOpenWhenNotOctoberAndNotFinished() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 9, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 9, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
@@ -274,7 +274,7 @@ class FestivalEventQueryServiceTest {
     @DisplayName("현재 10월이어도 요청 연차가 다르고 미종료면 409 FESTIVAL_NOT_OPEN 예외를 던진다")
     void throwsFestivalNotOpenWhenDifferentYearInOctober() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 2, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 2, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 3))
                 .willReturn(Optional.empty());
 

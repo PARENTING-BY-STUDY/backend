@@ -51,7 +51,7 @@ class FestivalSelectionServiceTest {
     @DisplayName("10월 수확제에서 4개 종목 중 하나를 처음 선택하면 저장 후 대진 생성과 문제 생성을 시작한다")
     void selectsEventWhenFestivalRowDoesNotExistYet(FestivalEventKind eventKind) {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
         given(festivalRepository.save(any(Festival.class)))
@@ -81,7 +81,7 @@ class FestivalSelectionServiceTest {
                 .festivalState(FestivalState.PENDING)
                 .build();
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 2, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 2, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 2))
                 .willReturn(Optional.of(pending));
         given(festivalRepository.save(any(Festival.class)))
@@ -140,7 +140,7 @@ class FestivalSelectionServiceTest {
     @DisplayName("다른 회원의 딸이면 403 GAME_ACCESS_DENIED를 던진다")
     void throws403WhenMemberDoesNotOwnDaughter() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 99L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 99L, "하나", 1, 10, false)));
 
         assertThatThrownBy(() -> service.selectEvent(10L, 1L, 1, "SPEED_BINGO"))
                 .isInstanceOf(BusinessException.class)
@@ -159,7 +159,7 @@ class FestivalSelectionServiceTest {
                 .festivalState(terminalState)
                 .build();
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(finished));
 
@@ -182,7 +182,7 @@ class FestivalSelectionServiceTest {
                 .contentState(FestivalContentState.PROCESSING)
                 .build();
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.of(inProgress));
 
@@ -197,7 +197,7 @@ class FestivalSelectionServiceTest {
     @DisplayName("10월이 아니면 409 FESTIVAL_NOT_OPEN을 던진다")
     void throws409WhenNotOctober() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 9, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 9, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
@@ -211,7 +211,7 @@ class FestivalSelectionServiceTest {
     @DisplayName("현재 게임 연도와 요청 연차가 다르면 409 FESTIVAL_NOT_OPEN을 던진다")
     void throws409WhenYearDoesNotMatchCurrentGameYear() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 2, 10, false)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 2, 10, false)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
@@ -225,7 +225,7 @@ class FestivalSelectionServiceTest {
     @DisplayName("10월이지만 가출 중이면 409 DAUGHTER_RUNAWAY를 던진다")
     void throws409WhenDaughterIsRunaway() {
         given(daughterReader.findById(1L))
-                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, 1, 10, true)));
+                .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 10L, "하나", 1, 10, true)));
         given(festivalRepository.findByDaughterIdAndGameYear(1L, 1))
                 .willReturn(Optional.empty());
 
