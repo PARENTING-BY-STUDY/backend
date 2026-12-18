@@ -17,4 +17,52 @@ public class Festival {
     private final int contentRetryCount;
     private final String contentFailureReason;
     private final FestivalFailureStep contentFailureStep;
+
+    public static Festival startSelection(
+            Long daughterId,
+            int gameYear,
+            FestivalEventKind eventKind,
+            FestivalContentState initialContentState
+    ) {
+        return Festival.builder()
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .eventKind(eventKind)
+                .festivalState(FestivalState.IN_PROGRESS)
+                .contentState(initialContentState)
+                .contentRetryCount(0)
+                .build();
+    }
+
+    public boolean hasSelectedEvent() {
+        return eventKind != null || festivalState == FestivalState.IN_PROGRESS;
+    }
+
+    public Festival selectEvent(FestivalEventKind selectedEventKind, FestivalContentState initialContentState) {
+        return Festival.builder()
+                .festivalId(festivalId)
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .eventKind(selectedEventKind)
+                .festivalState(FestivalState.IN_PROGRESS)
+                .contentState(initialContentState)
+                .contentRetryCount(contentRetryCount)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    public Festival withFestivalId(Long assignedFestivalId) {
+        return Festival.builder()
+                .festivalId(assignedFestivalId)
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .eventKind(eventKind)
+                .festivalState(festivalState)
+                .contentState(contentState)
+                .contentRetryCount(contentRetryCount)
+                .contentFailureReason(contentFailureReason)
+                .contentFailureStep(contentFailureStep)
+                .build();
+    }
 }

@@ -6,4 +6,6 @@ import java.util.Optional;
 public interface FestivalRepository {
 
     Optional<Festival> findByDaughterIdAndGameYear(Long daughterId, int gameYear);
+
+    Festival save(Festival festival);
 }
