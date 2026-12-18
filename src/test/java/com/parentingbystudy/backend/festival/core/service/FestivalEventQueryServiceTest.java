@@ -18,6 +18,8 @@ import com.parentingbystudy.backend.festival.result.entity.FestivalPlace;
 import com.parentingbystudy.backend.festival.result.entity.FestivalRankRule;
 import com.parentingbystudy.backend.festival.result.entity.FestivalResult;
 import com.parentingbystudy.backend.festival.result.repository.FestivalResultRepository;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -237,9 +239,9 @@ class FestivalEventQueryServiceTest {
         given(daughterReader.findById(999L)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 999L, 1))
-                .isInstanceOf(FestivalApiException.class)
+                .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(FestivalErrorCode.GAME_NOT_FOUND);
+                .isEqualTo(ErrorCode.GAME_NOT_FOUND);
     }
 
     @Test
@@ -249,9 +251,9 @@ class FestivalEventQueryServiceTest {
                 .willReturn(Optional.of(new FestivalDaughterSnapshot(1L, 20L, 1, 10, false)));
 
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 1L, 1))
-                .isInstanceOf(FestivalApiException.class)
+                .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(FestivalErrorCode.GAME_ACCESS_DENIED);
+                .isEqualTo(ErrorCode.GAME_ACCESS_DENIED);
     }
 
     @Test
@@ -263,9 +265,9 @@ class FestivalEventQueryServiceTest {
                 .willReturn(Optional.empty());
 
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 1L, 1))
-                .isInstanceOf(FestivalApiException.class)
+                .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(FestivalErrorCode.FESTIVAL_NOT_OPEN);
+                .isEqualTo(ErrorCode.FESTIVAL_NOT_OPEN);
     }
 
     @Test
@@ -277,19 +279,19 @@ class FestivalEventQueryServiceTest {
                 .willReturn(Optional.empty());
 
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 1L, 3))
-                .isInstanceOf(FestivalApiException.class)
+                .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(FestivalErrorCode.FESTIVAL_NOT_OPEN);
+                .isEqualTo(ErrorCode.FESTIVAL_NOT_OPEN);
     }
 
     @Test
     @DisplayName("연차가 1~6 범위를 벗어나면 400 INVALID_INPUT 예외를 던진다")
     void throwsInvalidInputWhenYearOutOfRange() {
         assertThatThrownBy(() -> festivalEventQueryService.getFestivalEvents(10L, 1L, 7))
-                .isInstanceOf(FestivalApiException.class)
+                .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> {
-                    FestivalApiException apiEx = (FestivalApiException) ex;
-                    assertThat(apiEx.getErrorCode()).isEqualTo(FestivalErrorCode.INVALID_INPUT);
+                    BusinessException apiEx = (BusinessException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
                     assertThat(apiEx.getFieldErrors()).hasSize(1);
                     assertThat(apiEx.getFieldErrors().getFirst().field()).isEqualTo("year");
                 });

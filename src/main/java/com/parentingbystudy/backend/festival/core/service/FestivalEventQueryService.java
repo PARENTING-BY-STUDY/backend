@@ -8,9 +8,11 @@ import com.parentingbystudy.backend.festival.core.entity.FestivalContentState;
 import com.parentingbystudy.backend.festival.core.entity.FestivalEventKind;
 import com.parentingbystudy.backend.festival.core.entity.FestivalState;
 import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
-import com.parentingbystudy.backend.festival.core.service.FestivalApiException.FieldErrorDetail;
 import com.parentingbystudy.backend.festival.result.entity.FestivalResult;
 import com.parentingbystudy.backend.festival.result.repository.FestivalResultRepository;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.error.ErrorResponse;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -39,10 +41,10 @@ public class FestivalEventQueryService {
         validateParameters(gameId, year);
 
         FestivalDaughterSnapshot daughter = daughterReader.findById(gameId)
-                .orElseThrow(() -> new FestivalApiException(FestivalErrorCode.GAME_NOT_FOUND));
+                .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));
 
         if (!Objects.equals(daughter.memberId(), memberId)) {
-            throw new FestivalApiException(FestivalErrorCode.GAME_ACCESS_DENIED);
+            throw new BusinessException(ErrorCode.GAME_ACCESS_DENIED);
         }
 
         Festival festival = festivalRepository.findByDaughterIdAndGameYear(gameId, year)
@@ -54,7 +56,7 @@ public class FestivalEventQueryService {
 
         // 종료되지 않은 연차는 현재 게임 연도와 10월이 일치할 때만 수확제 화면을 연다 (FES-API-012)
         if (!isFestivalOpenFor(daughter, year)) {
-            throw new FestivalApiException(FestivalErrorCode.FESTIVAL_NOT_OPEN);
+            throw new BusinessException(ErrorCode.FESTIVAL_NOT_OPEN);
         }
 
         // 가출 중인 10월은 불참 상태가 아직 저장되지 않았더라도 읽기 전용으로 RUNAWAY_ABSENT를 반환
@@ -87,15 +89,15 @@ public class FestivalEventQueryService {
 
     private void validateParameters(Long gameId, int year) {
         if (gameId == null || gameId < 1) {
-            throw new FestivalApiException(
-                    FestivalErrorCode.INVALID_INPUT,
-                    List.of(new FieldErrorDetail("gameId", "1 이상의 정수여야 합니다."))
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    List.of(new ErrorResponse.FieldError("gameId", "1 이상의 정수여야 합니다."))
             );
         }
         if (year < FestivalConstants.MIN_GAME_YEAR || year > FestivalConstants.MAX_GAME_YEAR) {
-            throw new FestivalApiException(
-                    FestivalErrorCode.INVALID_INPUT,
-                    List.of(new FieldErrorDetail(
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    List.of(new ErrorResponse.FieldError(
                             "year",
                             FestivalConstants.MIN_GAME_YEAR + "~" + FestivalConstants.MAX_GAME_YEAR + " 범위여야 합니다."
                     ))

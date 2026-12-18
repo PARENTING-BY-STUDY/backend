@@ -10,10 +10,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventItemResponse;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventsResponse;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalResultResponse;
-import com.parentingbystudy.backend.festival.core.service.FestivalApiException;
-import com.parentingbystudy.backend.festival.core.service.FestivalApiException.FieldErrorDetail;
-import com.parentingbystudy.backend.festival.core.service.FestivalErrorCode;
 import com.parentingbystudy.backend.festival.core.service.FestivalEventQueryService;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.error.ErrorResponse;
+import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
 import com.parentingbystudy.backend.global.security.SecurityConfig;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -28,7 +29,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = FestivalEventController.class)
-@Import({SecurityConfig.class, FestivalCoreExceptionHandler.class})
+@Import({SecurityConfig.class, GlobalExceptionHandler.class})
 class FestivalEventControllerTest {
 
     @Autowired
@@ -122,7 +123,7 @@ class FestivalEventControllerTest {
     @DisplayName("다른 회원의 딸 조회 시 403 GAME_ACCESS_DENIED를 반환한다")
     void returns403WhenGameAccessDenied() throws Exception {
         given(festivalEventQueryService.getFestivalEvents(10L, 2L, 1))
-                .willThrow(new FestivalApiException(FestivalErrorCode.GAME_ACCESS_DENIED));
+                .willThrow(new BusinessException(ErrorCode.GAME_ACCESS_DENIED));
 
         mockMvc.perform(get("/v1/games/2/years/1/festival/events")
                         .with(authentication(userAuth(10L))))
@@ -136,7 +137,7 @@ class FestivalEventControllerTest {
     @DisplayName("존재하지 않는 딸 조회 시 404 GAME_NOT_FOUND를 반환한다")
     void returns404WhenGameNotFound() throws Exception {
         given(festivalEventQueryService.getFestivalEvents(10L, 999L, 1))
-                .willThrow(new FestivalApiException(FestivalErrorCode.GAME_NOT_FOUND));
+                .willThrow(new BusinessException(ErrorCode.GAME_NOT_FOUND));
 
         mockMvc.perform(get("/v1/games/999/years/1/festival/events")
                         .with(authentication(userAuth(10L))))
@@ -150,7 +151,7 @@ class FestivalEventControllerTest {
     @DisplayName("수확제 기간이 아니면 409 FESTIVAL_NOT_OPEN을 반환하고 fieldErrors는 생략한다")
     void returns409WhenFestivalNotOpen() throws Exception {
         given(festivalEventQueryService.getFestivalEvents(10L, 1L, 1))
-                .willThrow(new FestivalApiException(FestivalErrorCode.FESTIVAL_NOT_OPEN));
+                .willThrow(new BusinessException(ErrorCode.FESTIVAL_NOT_OPEN));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
                         .with(authentication(userAuth(10L))))
@@ -165,9 +166,9 @@ class FestivalEventControllerTest {
     @DisplayName("입력 검증 오류 시 400 INVALID_INPUT과 fieldErrors를 반환한다")
     void returns400WithFieldErrorsWhenInvalidInput() throws Exception {
         given(festivalEventQueryService.getFestivalEvents(10L, 1L, 7))
-                .willThrow(new FestivalApiException(
-                        FestivalErrorCode.INVALID_INPUT,
-                        List.of(new FieldErrorDetail("year", "1~6 범위여야 합니다."))
+                .willThrow(new BusinessException(
+                        ErrorCode.INVALID_INPUT,
+                        List.of(new ErrorResponse.FieldError("year", "1~6 범위여야 합니다."))
                 ));
 
         mockMvc.perform(get("/v1/games/1/years/7/festival/events")

@@ -1,9 +1,9 @@
 package com.parentingbystudy.backend.festival.core.controller;
 
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventsResponse;
-import com.parentingbystudy.backend.festival.core.service.FestivalApiException;
-import com.parentingbystudy.backend.festival.core.service.FestivalErrorCode;
 import com.parentingbystudy.backend.festival.core.service.FestivalEventQueryService;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -34,7 +34,7 @@ public class FestivalEventController {
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) {
-            throw new FestivalApiException(FestivalErrorCode.AUTHENTICATION_REQUIRED);
+            throw new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED);
         }
 
         Object principal = authentication.getPrincipal();
@@ -45,7 +45,7 @@ public class FestivalEventController {
         try {
             return Long.parseLong(authentication.getName());
         } catch (NumberFormatException ex) {
-            throw new FestivalApiException(FestivalErrorCode.AUTHENTICATION_REQUIRED);
+            throw new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED);
         }
     }
 }
