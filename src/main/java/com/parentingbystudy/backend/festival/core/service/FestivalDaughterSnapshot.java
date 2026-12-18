@@ -4,6 +4,7 @@ package com.parentingbystudy.backend.festival.core.service;
 public record FestivalDaughterSnapshot(
         Long daughterId,
         Long memberId,
+        String daughterName,
         int currentGameYear,
         int currentGameMonth,
         boolean runaway

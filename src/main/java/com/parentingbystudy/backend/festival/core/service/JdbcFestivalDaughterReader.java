@@ -13,7 +13,7 @@ public class JdbcFestivalDaughterReader implements FestivalDaughterReader {
     private static final String RUNAWAY_STATE = "RUNAWAY";
 
     private static final String FIND_DAUGHTER_SQL = """
-            SELECT daughter_id, member_id, current_game_year, current_game_month, lifecycle_state
+            SELECT daughter_id, member_id, daughter_name, current_game_year, current_game_month, lifecycle_state
             FROM tbl_daughter
             WHERE daughter_id = :daughterId
             """;
@@ -27,6 +27,7 @@ public class JdbcFestivalDaughterReader implements FestivalDaughterReader {
                 .query((rs, rowNum) -> new FestivalDaughterSnapshot(
                         rs.getLong("daughter_id"),
                         rs.getLong("member_id"),
+                        rs.getString("daughter_name"),
                         rs.getInt("current_game_year"),
                         rs.getInt("current_game_month"),
                         RUNAWAY_STATE.equals(rs.getString("lifecycle_state"))
