@@ -54,6 +54,7 @@ app:
   jwt:
     secret: ${JWT_SECRET:}
     idle-timeout: 24h
+    absolute-timeout: ${JWT_ABSOLUTE_TIMEOUT:30d}
 
   ai:
     base-url: ${AI_BASE_URL:http://localhost:8000}
