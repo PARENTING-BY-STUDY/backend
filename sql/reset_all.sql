@@ -1,13 +1,34 @@
--- 대표 계정 및 선택한 시나리오 | parenting_by_study_dev 전용: 71개 게임 테이블의 기존 데이터를 초기화합니다.
+-- 대표 계정 및 선택한 시나리오 | 개인 로컬 개발 DB 전용: 71개 게임 테이블의 기존 데이터를 초기화합니다.
 BEGIN;
 -- 필요한 상황은 이 한 줄의 번호만 바꿉니다. 순서: user1~user8.
 SET LOCAL dev_seed.members = '1001,1002,1004,1005,1207,1101,1102,1106';
 SET LOCAL search_path TO public;
 DO $$
 BEGIN
-    IF current_database() <> 'parenting_by_study_dev' THEN
-        RAISE EXCEPTION '초기화는 parenting_by_study_dev에서만 실행할 수 있습니다. 현재 DB: %', current_database();
+    -- 프로젝트 데이터베이스 확인
+    IF current_database() <> 'parenting_by_study' THEN
+        RAISE EXCEPTION '프로젝트 DB에서만 초기화할 수 있습니다.';
     END IF;
+
+    -- 프로젝트 전용 계정 확인
+    IF current_user <> 'pbs_team' THEN
+        RAISE EXCEPTION 'pbs_team 계정으로 실행해야 합니다.';
+    END IF;
+
+    -- 로컬 개발 환경 및 DB 소유자 확인
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_database d
+        JOIN pg_db_role_setting s
+            ON d.oid = s.setdatabase
+            AND s.setrole = 0
+        WHERE d.datname = current_database()
+          AND pg_get_userbyid(d.datdba) = 'pbs_team'
+          AND 'pbs.environment=local' = ANY(s.setconfig)
+    ) THEN
+        RAISE EXCEPTION '초기화가 허용된 로컬 개발 DB가 아닙니다.';
+    END IF;
+
     IF (SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND left(table_name,4)='tbl_') <> 71 THEN
         RAISE EXCEPTION '스키마 71개가 먼저 준비되어야 합니다';
     END IF;
@@ -2112,7 +2133,7 @@ INSERT INTO tbl_ranking_entry (ranking_group_id, ranking_month, member_id, publi
     (23001, date_trunc('month',CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date, 1104, NULL),
     (23001, date_trunc('month',CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date, 1106, 0);
 
--- 아래 경계값 데이터는 별도 09_seed_boundaries.sql에서 필요할 때만 추가합니다.
+-- 필요한 대규모 경계값 검증은 별도 격리 테스트 환경에서 진행합니다.
 SELECT setval(pg_get_serial_sequence('tbl_member','member_id'), GREATEST(COALESCE(MAX(member_id),1),1), COUNT(*)>0) FROM tbl_member;
 SELECT setval(pg_get_serial_sequence('tbl_session','session_id'), GREATEST(COALESCE(MAX(session_id),1),1), COUNT(*)>0) FROM tbl_session;
 SELECT setval(pg_get_serial_sequence('tbl_password_reset','password_reset_id'), GREATEST(COALESCE(MAX(password_reset_id),1),1), COUNT(*)>0) FROM tbl_password_reset;
