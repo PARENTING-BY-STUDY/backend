@@ -9,7 +9,15 @@ public record PinpointFallbackContent(
     public record FallbackProblem(
             String problemId,
             List<FallbackSentence> sentences,
-            List<FallbackEvidence> evidences
+            List<FallbackEvidence> evidences,
+            FallbackAnswer answer
+    ) {
+    }
+
+    public record FallbackAnswer(
+            String sentenceId,
+            String evidenceId,
+            String explanation
     ) {
     }
 
