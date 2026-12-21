@@ -420,7 +420,7 @@ class PinpointQueryServiceTest {
     }
 
     @Test
-    @DisplayName("이미 끝난 경기거나 3문제를 모두 답한 상태면 409 MATCH_ALREADY_FINISHED를 반환한다")
+    @DisplayName("이미 끝난 경기거나 3문제 완료·조기 2승 달성 상태면 409 MATCH_ALREADY_FINISHED를 반환한다")
     void throws409WhenMatchAlreadyFinished() {
         given(daughterReader.findById(GAME_ID)).willReturn(Optional.of(
                 new FestivalDaughterSnapshot(GAME_ID, MEMBER_ID, "별이", 1, 10, false)
@@ -445,6 +445,43 @@ class PinpointQueryServiceTest {
                 FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(OPPONENT_ENTRANT_ID).sideNo(2).build()
         ));
 
+        assertThatThrownBy(() -> pinpointQueryService.getPinpointProblem(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+
+        // IN_PROGRESS 상태에서 딸이 3문제를 모두 답한 경우
+        stubPlayablePinpointMatch();
+        given(festivalQuestionRepository.findByMatchIdOrderByQuestionNoAsc(MATCH_ID))
+                .willReturn(createThreeQuestions());
+        given(festivalPlayRepository.findByFestivalQuestionIdIn(List.of(501L, 502L, 503L)))
+                .willReturn(List.of(
+                        playRecord(701L, 501L, DAUGHTER_ENTRANT_ID, true),
+                        playRecord(702L, 502L, DAUGHTER_ENTRANT_ID, false),
+                        playRecord(703L, 503L, DAUGHTER_ENTRANT_ID, false)
+                ));
+        assertThatThrownBy(() -> pinpointQueryService.getPinpointProblem(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+
+        // IN_PROGRESS 상태에서 딸이 먼저 2승을 달성한 경우 (3전 2선승 조기 종료)
+        given(festivalPlayRepository.findByFestivalQuestionIdIn(List.of(501L, 502L, 503L)))
+                .willReturn(List.of(
+                        playRecord(704L, 501L, DAUGHTER_ENTRANT_ID, true),
+                        playRecord(705L, 502L, DAUGHTER_ENTRANT_ID, true)
+                ));
+        assertThatThrownBy(() -> pinpointQueryService.getPinpointProblem(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+
+        // IN_PROGRESS 상태에서 상대가 먼저 2승을 달성한 경우
+        given(festivalPlayRepository.findByFestivalQuestionIdIn(List.of(501L, 502L, 503L)))
+                .willReturn(List.of(
+                        playRecord(706L, 501L, OPPONENT_ENTRANT_ID, true),
+                        playRecord(707L, 502L, OPPONENT_ENTRANT_ID, true)
+                ));
         assertThatThrownBy(() -> pinpointQueryService.getPinpointProblem(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -585,6 +622,18 @@ class PinpointQueryServiceTest {
                 .partKind(FestivalPartKind.EVIDENCE)
                 .partNo(partNo)
                 .displayText(text)
+                .build();
+    }
+
+    private FestivalPlay playRecord(Long playId, Long questionId, Long entrantId, boolean correct) {
+        return FestivalPlay.builder()
+                .playId(playId)
+                .festivalQuestionId(questionId)
+                .entrantId(entrantId)
+                .actionKind(FestivalPlayActionKind.SUBMIT)
+                .isCorrect(correct)
+                .scoreDelta(correct ? 1 : 0)
+                .playedAt(OffsetDateTime.now())
                 .build();
     }
 }

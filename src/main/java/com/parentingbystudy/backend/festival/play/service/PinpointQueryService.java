@@ -50,6 +50,7 @@ public class PinpointQueryService {
 
     static final int REQUIRED_QUESTION_COUNT = 3;
     static final int REQUIRED_CLAIM_COUNT = 3;
+    static final int WINS_TO_FINISH = 2;
 
     private final FestivalDaughterReader daughterReader;
     private final FestivalRepository festivalRepository;
@@ -232,7 +233,22 @@ public class PinpointQueryService {
                 .map(FestivalQuestion::getFestivalQuestionId)
                 .toList();
 
-        Set<Long> daughterAnsweredQuestionIds = festivalPlayRepository.findByFestivalQuestionIdIn(questionIds).stream()
+        List<FestivalPlay> plays = festivalPlayRepository.findByFestivalQuestionIdIn(questionIds);
+
+        // 3전 2선승 조건에 따라 딸 또는 상대가 이미 2승을 달성한 경우 진행 종료로 차단한다. (FES-003)
+        long daughterWins = plays.stream()
+                .filter(play -> Objects.equals(play.getEntrantId(), daughterEntrantId))
+                .filter(FestivalPlay::isCorrectAnswer)
+                .count();
+        long opponentWins = plays.stream()
+                .filter(play -> !Objects.equals(play.getEntrantId(), daughterEntrantId))
+                .filter(FestivalPlay::isCorrectAnswer)
+                .count();
+        if (daughterWins >= WINS_TO_FINISH || opponentWins >= WINS_TO_FINISH) {
+            throw new BusinessException(ErrorCode.MATCH_ALREADY_FINISHED);
+        }
+
+        Set<Long> daughterAnsweredQuestionIds = plays.stream()
                 .filter(play -> Objects.equals(play.getEntrantId(), daughterEntrantId))
                 .map(FestivalPlay::getFestivalQuestionId)
                 .collect(Collectors.toSet());

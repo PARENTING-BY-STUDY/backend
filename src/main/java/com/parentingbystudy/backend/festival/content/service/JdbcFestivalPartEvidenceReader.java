@@ -16,8 +16,8 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
     private static final String FIND_EVIDENCES_SQL = """
             SELECT DISTINCT ON (pe.part_id)
                    pe.part_id,
-                   COALESCE(mm.material_id, sl.source_id) AS document_id,
-                   COALESCE(mm.material_name, '') AS document_name,
+                   mm.material_id AS document_id,
+                   mm.material_name AS document_name,
                    sl.page_no,
                    sl.line_start,
                    sl.line_end,
@@ -27,7 +27,7 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
               FROM tbl_festival_part_evidence pe
               JOIN tbl_source_locator sl
                 ON sl.locator_id = pe.locator_id
-              LEFT JOIN tbl_member_material mm
+              JOIN tbl_member_material mm
                 ON mm.source_id = sl.source_id
                AND mm.member_id = :memberId
               LEFT JOIN LATERAL (
@@ -90,6 +90,8 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
         List<String> tokens = new ArrayList<>();
         if (pageNo != null) {
             tokens.add("p." + pageNo);
+        } else if (heading != null && !heading.isBlank()) {
+            tokens.add(heading.trim());
         }
         if (lineStart != null) {
             if (lineEnd == null || lineEnd.equals(lineStart)) {
@@ -98,13 +100,9 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
                 tokens.add(lineStart + "~" + lineEnd + "줄");
             }
         }
-        if (!tokens.isEmpty()) {
-            return String.join(" · ", tokens);
-        }
-        if (heading != null && !heading.isBlank()) {
-            tokens.add(heading.trim());
-        }
-        if (paragraphNo != null) {
+        if (tokens.isEmpty() && paragraphNo != null) {
+            tokens.add(paragraphNo + "문단");
+        } else if (pageNo == null && lineStart == null && paragraphNo != null) {
             tokens.add(paragraphNo + "문단");
         }
         return String.join(" · ", tokens);
