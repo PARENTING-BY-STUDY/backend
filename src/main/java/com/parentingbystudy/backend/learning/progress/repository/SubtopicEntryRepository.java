@@ -1,0 +1,90 @@
+package com.parentingbystudy.backend.learning.progress.repository;
+
+import jakarta.persistence.EntityManager;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+@RequiredArgsConstructor
+public class SubtopicEntryRepository {
+
+    private final EntityManager entityManager;
+
+    public boolean ownsGame(long memberId, long gameId) {
+        return !entityManager.createNativeQuery("""
+                SELECT 1 FROM tbl_daughter
+                WHERE daughter_id = :gameId AND member_id = :memberId
+                """)
+                .setParameter("gameId", gameId)
+                .setParameter("memberId", memberId)
+                .getResultList().isEmpty();
+    }
+
+    // 같은 원본을 여러 회원이 사용할 수 있어 소주제 번호만으로 진도를 찾으면 안 된다.
+    // DOC-API-013에서 만들어 둔 회원별 진도 행을 잠가 동시에 들어온 요청을 순서대로 처리한다.
+    public Optional<Target> lockTarget(long memberId, long subtopicId) {
+        var rows = entityManager.createNativeQuery("""
+                SELECT p.progress_id,
+                       s.note_prepared_at IS NOT NULL AND NOT EXISTS (
+                           SELECT 1 FROM tbl_source_processing_attempt a
+                           WHERE a.source_id = s.source_id AND a.status_code IN ('PENDING', 'PROCESSING')
+                       ) AS prepared,
+                       p.current_subtopic_id, p.completed_at IS NOT NULL,
+                       NOT EXISTS (SELECT 1 FROM tbl_subtopic earlier
+                                   WHERE earlier.source_id = s.source_id AND earlier.sort_no < s.sort_no)
+                FROM tbl_member_material m
+                JOIN tbl_subject_progress p ON p.material_id = m.material_id
+                JOIN tbl_subtopic s ON s.source_id = m.source_id
+                WHERE m.member_id = :memberId AND s.subtopic_id = :subtopicId
+                  AND m.removed_at IS NULL AND NOT m.quota_locked
+                FOR UPDATE OF p, m
+                """)
+                .setParameter("memberId", memberId)
+                .setParameter("subtopicId", subtopicId)
+                .getResultList();
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object[] row = (Object[]) rows.getFirst();
+        return Optional.of(new Target((Long) row[0], (Boolean) row[1], (Long) row[2],
+                (Boolean) row[3], (Boolean) row[4]));
+    }
+
+    // 진도 행을 잠근 다음 조회해야 앞선 요청이 방금 공개한 장도 확인할 수 있다.
+    public boolean isUnlocked(long progressId, long subtopicId) {
+        return !entityManager.createNativeQuery("""
+                SELECT 1 FROM tbl_chapter_unlock
+                WHERE progress_id = :progressId AND subtopic_id = :subtopicId
+                """)
+                .setParameter("progressId", progressId)
+                .setParameter("subtopicId", subtopicId)
+                .getResultList().isEmpty();
+    }
+
+    // 공개 기록의 복합 기본키로 중복을 막는다. 기존 기록의 공개 시각과 카드 보상 여부는 보존한다.
+    public boolean unlock(long progressId, long subtopicId) {
+        return entityManager.createNativeQuery("""
+                INSERT INTO tbl_chapter_unlock (progress_id, subtopic_id)
+                VALUES (:progressId, :subtopicId)
+                ON CONFLICT (progress_id, subtopic_id) DO NOTHING
+                """)
+                .setParameter("progressId", progressId)
+                .setParameter("subtopicId", subtopicId)
+                .executeUpdate() == 1;
+    }
+
+    public void selectSubtopic(long progressId, long subtopicId) {
+        entityManager.createNativeQuery("""
+                UPDATE tbl_subject_progress SET current_subtopic_id = :subtopicId
+                WHERE progress_id = :progressId
+                """)
+                .setParameter("progressId", progressId)
+                .setParameter("subtopicId", subtopicId)
+                .executeUpdate();
+    }
+
+    public record Target(long progressId, boolean prepared, Long currentId, boolean completed, boolean first) {
+    }
+}
