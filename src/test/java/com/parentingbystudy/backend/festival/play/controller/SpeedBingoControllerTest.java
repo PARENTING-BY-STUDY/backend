@@ -1,25 +1,38 @@
 package com.parentingbystudy.backend.festival.play.controller;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.parentingbystudy.backend.auth.service.SessionService;
 import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoCellResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoContentResponse;
+import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoMatchSummaryResponse;
+import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoNextMatchResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoRoundResponse;
+import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoScoreResponse;
+import com.parentingbystudy.backend.festival.play.dto.response.SpeedBingoSubmitResponse;
 import com.parentingbystudy.backend.festival.play.service.SpeedBingoQueryService;
+import com.parentingbystudy.backend.festival.play.service.SpeedBingoSubmissionService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.error.ErrorResponse;
 import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.MemberPrincipal;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.global.security.SecurityConfig;
 import com.parentingbystudy.backend.global.security.SecurityErrorWriter;
 import java.util.List;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,8 +40,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @WebMvcTest(controllers = SpeedBingoController.class)
 @Import({SecurityConfig.class, SecurityErrorWriter.class, GlobalExceptionHandler.class})
@@ -37,8 +53,14 @@ class SpeedBingoControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @MockitoBean
     private SpeedBingoQueryService speedBingoQueryService;
+
+    @MockitoBean
+    private SpeedBingoSubmissionService speedBingoSubmissionService;
 
     @MockitoBean
     private SessionService sessionService;
@@ -50,6 +72,7 @@ class SpeedBingoControllerTest {
     private IdempotencyService idempotencyService;
 
     private static final String TEST_AUTHORIZATION = "Bearer speed-bingo-token";
+    private static final String TEST_IDEMPOTENCY_KEY = "11111111-1111-1111-1111-111111111111";
 
     @BeforeEach
     void authenticateMember() {
@@ -238,5 +261,163 @@ class SpeedBingoControllerTest {
                 .andExpect(jsonPath("$.statusCode").value(500))
                 .andExpect(jsonPath("$.businessCode").value("INTERNAL_SERVER_ERROR"))
                 .andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
+    }
+
+    @Test
+    @DisplayName("스피드 빙고 답안을 정상 제출하면 200과 명세 형식의 JSON을 반환한다")
+    void submitsAnswerAndReturns200() throws Exception {
+        stubIdempotencyPassThrough();
+        given(speedBingoSubmissionService.submitAnswer(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any()))
+                .willReturn(new SpeedBingoSubmitResponse(
+                        true,
+                        true,
+                        2,
+                        1,
+                        null,
+                        new SpeedBingoMatchSummaryResponse(
+                                "200",
+                                "QUARTER_FINAL",
+                                "DAUGHTER",
+                                new SpeedBingoScoreResponse(2, 1)
+                        ),
+                        new SpeedBingoNextMatchResponse("205", "SEMI_FINAL"),
+                        null
+                ));
+
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/speed-bingo/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "roundId": "505",
+                                  "cellId": "1007",
+                                  "elapsedMs": 2300
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted").value(true))
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.myLines").value(2))
+                .andExpect(jsonPath("$.opponentLines").value(1))
+                .andExpect(jsonPath("$.nextRound").isEmpty())
+                .andExpect(jsonPath("$.match.matchId").value("200"))
+                .andExpect(jsonPath("$.match.round").value("QUARTER_FINAL"))
+                .andExpect(jsonPath("$.match.winner").value("DAUGHTER"))
+                .andExpect(jsonPath("$.match.score.myLines").value(2))
+                .andExpect(jsonPath("$.match.score.opponentLines").value(1))
+                .andExpect(jsonPath("$.nextMatch.matchId").value("205"))
+                .andExpect(jsonPath("$.nextMatch.round").value("SEMI_FINAL"))
+                .andExpect(jsonPath("$.result").isEmpty());
+    }
+
+    @Test
+    @DisplayName("시간 초과(cellId null) 제출도 200으로 접수한다")
+    void acceptsNullCellIdTimeoutSubmission() throws Exception {
+        stubIdempotencyPassThrough();
+        given(speedBingoSubmissionService.submitAnswer(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any()))
+                .willReturn(new SpeedBingoSubmitResponse(
+                        true,
+                        false,
+                        0,
+                        0,
+                        new SpeedBingoRoundResponse("502", "다음 설명"),
+                        new SpeedBingoMatchSummaryResponse("200", "QUARTER_FINAL", null, new SpeedBingoScoreResponse(0, 0)),
+                        null,
+                        null
+                ));
+
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/speed-bingo/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "roundId": "501",
+                                  "cellId": null,
+                                  "elapsedMs": 5200
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted").value(true))
+                .andExpect(jsonPath("$.correct").value(false))
+                .andExpect(jsonPath("$.nextRound.roundId").value("502"));
+    }
+
+    @Test
+    @DisplayName("제출 본문의 roundId 누락이나 elapsedMs 음수는 400 INVALID_INPUT과 fieldErrors를 반환한다")
+    void returns400WhenSubmissionBodyInvalid() throws Exception {
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/speed-bingo/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "roundId": "",
+                                  "cellId": "1001",
+                                  "elapsedMs": -1
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.statusCode").value(400))
+                .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fieldErrors").isArray());
+    }
+
+    @Test
+    @DisplayName("같은 Idempotency-Key에 다른 입력으로 제출하면 409 IDEMPOTENCY_KEY_REUSED를 반환한다")
+    void returns409WhenIdempotencyKeyReused() throws Exception {
+        given(idempotencyService.execute(anyLong(), any(), anyBoolean(), anyString(), any(), any(), any(), any()))
+                .willThrow(new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/speed-bingo/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "roundId": "501",
+                                  "cellId": "1002",
+                                  "elapsedMs": 1000
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.statusCode").value(409))
+                .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
+    }
+
+    @Test
+    @DisplayName("이미 답한 문항 재제출 시 409 QUESTION_ALREADY_ANSWERED를 반환한다")
+    void returns409WhenQuestionAlreadyAnswered() throws Exception {
+        stubIdempotencyPassThrough();
+        given(speedBingoSubmissionService.submitAnswer(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any()))
+                .willThrow(new BusinessException(ErrorCode.QUESTION_ALREADY_ANSWERED));
+
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/speed-bingo/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "roundId": "501",
+                                  "cellId": "1001",
+                                  "elapsedMs": 1000
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.statusCode").value(409))
+                .andExpect(jsonPath("$.businessCode").value("QUESTION_ALREADY_ANSWERED"))
+                .andExpect(jsonPath("$.message").value("이미 답한 문제입니다."));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubIdempotencyPassThrough() {
+        given(idempotencyService.execute(anyLong(), any(), anyBoolean(), anyString(), any(), any(), any(), any()))
+                .willAnswer(invocation -> {
+                    Supplier<IdempotencyResult<?>> action = invocation.getArgument(7);
+                    IdempotencyResult<?> raw = action.get();
+                    JsonNode body = objectMapper.valueToTree(raw.body());
+                    return new IdempotencyResult<>(raw.statusCode(), body);
+                });
     }
 }
