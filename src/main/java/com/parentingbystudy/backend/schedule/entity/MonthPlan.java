@@ -1,0 +1,37 @@
+package com.parentingbystudy.backend.schedule.entity;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+
+@Getter
+@Entity
+@Table(name = "tbl_month_plan")
+public class MonthPlan {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "month_plan_id")
+    private Long monthPlanId;
+
+    @Column(name = "daughter_id", nullable = false)
+    private Long daughterId;
+
+    @Column(name = "game_year", nullable = false)
+    private short gameYear;
+
+    @Column(name = "game_month", nullable = false)
+    private short gameMonth;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "plan_state", nullable = false, length = 24)
+    private MonthPlanState planState;
+
+    protected MonthPlan() {
+    }
+
+    public void startIfPlanning() {
+        if (planState == MonthPlanState.PLANNING) {
+            this.planState = MonthPlanState.IN_PROGRESS;
+        }
+    }
+}
