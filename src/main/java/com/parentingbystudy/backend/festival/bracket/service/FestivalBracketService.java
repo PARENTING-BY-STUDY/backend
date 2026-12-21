@@ -110,6 +110,26 @@ public class FestivalBracketService {
             int daughterScore,
             int opponentScore
     ) {
+        return recordDaughterMatchResult(
+                festivalId,
+                matchId,
+                daughterScore,
+                opponentScore,
+                daughterScore >= opponentScore
+        );
+    }
+
+    /**
+     * 종목별 세부 타이브레이커(예: 스피드 빙고 맞힌 칸 수 비교)로 판정한 승패를 반영해 경기 결과를 확정한다.
+     */
+    @Transactional
+    public FestivalBracket recordDaughterMatchResult(
+            Long festivalId,
+            Long matchId,
+            int daughterScore,
+            int opponentScore,
+            boolean daughterWon
+    ) {
         validateFestivalId(festivalId);
 
         FestivalMatch match = matchRepository.findById(matchId)
@@ -133,8 +153,6 @@ public class FestivalBracketService {
             throw new BusinessException(ErrorCode.MATCH_NOT_PLAYABLE);
         }
 
-        // 딸이 참가한 경기는 동점·무승부면 딸 승
-        boolean daughterWon = daughterScore >= opponentScore;
         List<FestivalMatchSide> updatedSides = sides.stream()
                 .map(side -> {
                     boolean isDaughterSide = Objects.equals(side.getEntrantId(), daughter.getEntrantId());
