@@ -14,6 +14,7 @@ import com.parentingbystudy.backend.auth.service.SessionService;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalSelectionResponse;
 import com.parentingbystudy.backend.festival.core.service.FestivalEventQueryService;
 import com.parentingbystudy.backend.festival.core.service.FestivalSelectionService;
+import com.parentingbystudy.backend.festival.core.service.FestivalSkipService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.error.ErrorResponse;
@@ -58,6 +59,9 @@ class FestivalSelectionControllerTest {
 
     @MockitoBean
     private FestivalSelectionService festivalSelectionService;
+
+    @MockitoBean
+    private FestivalSkipService festivalSkipService;
 
     @MockitoBean
     private SessionService sessionService;
