@@ -11,4 +11,6 @@ public interface FestivalPartRepository extends JpaRepository<FestivalPart, Long
             Long sharedMatchId,
             FestivalPartKind partKind
     );
+
+    List<FestivalPart> findByFestivalQuestionIdOrderByPartKindAscPartNoAsc(Long festivalQuestionId);
 }
