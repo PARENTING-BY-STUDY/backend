@@ -451,6 +451,10 @@ public class PinpointSubmissionService {
                 .map(FestivalPlay::getFestivalQuestionId)
                 .collect(Collectors.toSet());
 
+        if (daughterAnsweredQuestionIds.size() >= questions.size()) {
+            throw new BusinessException(ErrorCode.MATCH_ALREADY_FINISHED);
+        }
+
         if (daughterAnsweredQuestionIds.contains(targetQuestionId)) {
             throw new BusinessException(ErrorCode.QUESTION_ALREADY_ANSWERED);
         }

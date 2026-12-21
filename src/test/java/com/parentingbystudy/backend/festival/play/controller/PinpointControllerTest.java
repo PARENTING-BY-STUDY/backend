@@ -17,6 +17,7 @@ import com.parentingbystudy.backend.festival.play.dto.response.PinpointAnswerEvi
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointAnswerResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointEvidenceResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointMatchSummaryResponse;
+import com.parentingbystudy.backend.festival.play.dto.response.PinpointNextMatchResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointProblemResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointScoreResponse;
 import com.parentingbystudy.backend.festival.play.dto.response.PinpointSentenceResponse;
@@ -335,6 +336,51 @@ class PinpointControllerTest {
                 .andExpect(jsonPath("$.match.score.wins").value(1))
                 .andExpect(jsonPath("$.match.score.losses").value(0))
                 .andExpect(jsonPath("$.nextMatch").isEmpty())
+                .andExpect(jsonPath("$.result").isEmpty());
+    }
+
+    @Test
+    @DisplayName("8강에서 승리해 다음 라운드로 진출하면 nextMatch를 포함해 200을 반환한다")
+    void submitsPinpointAnswerAndReturnsNextMatch() throws Exception {
+        stubIdempotencyPassThrough();
+        given(pinpointSubmissionService.submitAnswer(anyLong(), anyLong(), anyInt(), anyLong(), any()))
+                .willReturn(new PinpointSubmitResponse(
+                        true,
+                        true,
+                        new PinpointAnswerResponse(
+                                "1005",
+                                "2003",
+                                new PinpointAnswerEvidenceResponse(
+                                        "예외 근거",
+                                        new PinpointSourceResponse("50", "생물1.pdf", "p.5 · 2줄", "예외 근거")
+                                ),
+                                "해설"
+                        ),
+                        new PinpointMatchSummaryResponse(
+                                "200",
+                                "QUARTER_FINAL",
+                                "DAUGHTER",
+                                new PinpointScoreResponse(2, 0)
+                        ),
+                        new PinpointNextMatchResponse("205", "SEMI_FINAL"),
+                        null
+                ));
+
+        mockMvc.perform(post("/v1/games/1/years/1/festival/matches/200/pinpoint/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, TEST_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "problemId": "502",
+                                  "sentenceId": "1005",
+                                  "evidenceId": "2003"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.match.winner").value("DAUGHTER"))
+                .andExpect(jsonPath("$.nextMatch.matchId").value("205"))
+                .andExpect(jsonPath("$.nextMatch.round").value("SEMI_FINAL"))
                 .andExpect(jsonPath("$.result").isEmpty());
     }
 

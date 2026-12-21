@@ -206,8 +206,8 @@ class PinpointSubmissionServiceTest {
     }
 
     @Test
-    @DisplayName("문장만 맞히고 근거가 틀리면 부분 점수 없이 오답이며 정답·근거·해설은 그대로 반환한다")
-    void returnsIncorrectWithoutPartialScoreWhenOnlySentenceMatches() {
+    @DisplayName("문장만 맞히고 근거가 틀리거나 근거만 맞히고 문장이 틀리면 부분 점수 없이 오답이며 정답·근거·해설은 그대로 반환한다")
+    void returnsIncorrectWithoutPartialScoreWhenOnlyOneMatches() {
         stubPlayableQuarterFinalMatch();
         stubThreeQuestions();
         stubQuestion1PartsAndSolutions();
@@ -216,7 +216,7 @@ class PinpointSubmissionServiceTest {
                 .willReturn(List.of());
         given(opponentJudge.isOpponentCorrect(BracketRound.QUARTERFINAL)).willReturn(true);
 
-        PinpointSubmitResponse response = service.submitAnswer(
+        PinpointSubmitResponse sentenceOnlyResponse = service.submitAnswer(
                 MEMBER_ID,
                 GAME_ID,
                 YEAR,
@@ -224,14 +224,64 @@ class PinpointSubmissionServiceTest {
                 new PinpointSubmitRequest("501", "1002", "2002")
         );
 
-        assertThat(response.accepted()).isTrue();
-        assertThat(response.correct()).isFalse();
-        assertThat(response.answer().sentenceId()).isEqualTo("1002");
-        assertThat(response.answer().evidenceId()).isEqualTo("2001");
-        assertThat(response.answer().explanation()).isEqualTo("조건 B 예외가 있으므로 항상 적용된다는 문장이 틀립니다.");
-        assertThat(response.match().winner()).isNull();
-        assertThat(response.match().score().wins()).isEqualTo(0);
-        assertThat(response.match().score().losses()).isEqualTo(1);
+        assertThat(sentenceOnlyResponse.accepted()).isTrue();
+        assertThat(sentenceOnlyResponse.correct()).isFalse();
+        assertThat(sentenceOnlyResponse.answer().sentenceId()).isEqualTo("1002");
+        assertThat(sentenceOnlyResponse.answer().evidenceId()).isEqualTo("2001");
+        assertThat(sentenceOnlyResponse.answer().explanation()).isEqualTo("조건 B 예외가 있으므로 항상 적용된다는 문장이 틀립니다.");
+        assertThat(sentenceOnlyResponse.match().winner()).isNull();
+        assertThat(sentenceOnlyResponse.match().score().wins()).isEqualTo(0);
+        assertThat(sentenceOnlyResponse.match().score().losses()).isEqualTo(1);
+
+        PinpointSubmitResponse evidenceOnlyResponse = service.submitAnswer(
+                MEMBER_ID,
+                GAME_ID,
+                YEAR,
+                MATCH_ID,
+                new PinpointSubmitRequest("501", "1001", "2001")
+        );
+
+        assertThat(evidenceOnlyResponse.accepted()).isTrue();
+        assertThat(evidenceOnlyResponse.correct()).isFalse();
+        assertThat(evidenceOnlyResponse.match().score().wins()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("결승전에서 승리하면 nextMatch는 null이고 CHAMPION 최종 결과를 반환한다")
+    void returnsChampionResultWhenWinningFinal() {
+        stubPlayableMatch(BracketRound.FINAL);
+        stubThreeQuestions();
+        stubQuestionPartsAndSolutions(502L, 1004L, 1005L, 1006L, 2003L, 2004L, 1005L, 2003L);
+        stubPlaySave();
+        given(festivalPlayRepository.findByFestivalQuestionIdIn(List.of(501L, 502L, 503L)))
+                .willReturn(List.of(
+                        play(1L, 501L, DAUGHTER_ENTRANT_ID, true),
+                        play(2L, 501L, OPPONENT_ENTRANT_ID, false)
+                ));
+        given(opponentJudge.isOpponentCorrect(BracketRound.FINAL)).willReturn(false);
+
+        given(festivalBracketService.recordDaughterMatchResult(FESTIVAL_ID, MATCH_ID, 2, 0, true))
+                .willReturn(new FestivalBracket(FESTIVAL_ID, BracketRound.FINAL, List.of(), List.of(), Map.of(), FestivalPlace.WINNER));
+        given(festivalResultFinalizer.finalizeFestivalResult(
+                FESTIVAL_ID, GAME_ID, YEAR, FestivalEventKind.PINPOINT, FestivalPlace.WINNER
+        )).willReturn(new FestivalResultResponse("CHAMPION", "S", "LOGIC", 3, 600, 11));
+
+        PinpointSubmitResponse response = service.submitAnswer(
+                MEMBER_ID,
+                GAME_ID,
+                YEAR,
+                MATCH_ID,
+                new PinpointSubmitRequest("502", "1005", "2003")
+        );
+
+        assertThat(response.match().round()).isEqualTo("FINAL");
+        assertThat(response.match().winner()).isEqualTo("DAUGHTER");
+        assertThat(response.nextMatch()).isNull();
+        assertThat(response.result().place()).isEqualTo("CHAMPION");
+        assertThat(response.result().grade()).isEqualTo("S");
+        assertThat(response.result().stat()).isEqualTo("LOGIC");
+        assertThat(response.result().statBonus()).isEqualTo(3);
+        assertThat(response.result().gold()).isEqualTo(600);
     }
 
     @Test
@@ -557,6 +607,22 @@ class PinpointSubmissionServiceTest {
                         .festivalId(FESTIVAL_ID)
                         .daughterId(GAME_ID)
                         .gameYear(YEAR)
+                        .eventKind(FestivalEventKind.PINPOINT)
+                        .festivalState(FestivalState.IN_PROGRESS)
+                        .contentState(FestivalContentState.COMPLETED)
+                        .build()));
+        given(matchRepository.findByIdForUpdate(999L)).willReturn(Optional.empty());
+        assertThatThrownBy(() -> service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, 999L, new PinpointSubmitRequest("501", "1002", "2001")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MATCH_NOT_FOUND);
+
+        given(festivalRepository.findByDaughterIdAndGameYear(GAME_ID, YEAR))
+                .willReturn(Optional.of(Festival.builder()
+                        .festivalId(FESTIVAL_ID)
+                        .daughterId(GAME_ID)
+                        .gameYear(YEAR)
                         .eventKind(FestivalEventKind.SPEED_BINGO)
                         .festivalState(FestivalState.IN_PROGRESS)
                         .contentState(FestivalContentState.COMPLETED)
@@ -631,6 +697,48 @@ class PinpointSubmissionServiceTest {
         ));
         assertThatThrownBy(() -> service.submitAnswer(
                 MEMBER_ID, GAME_ID, YEAR, MATCH_ID, new PinpointSubmitRequest("501", "1002", "2001")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+
+        // 선행 라운드(8강) 미완료 상태에서 4강 제출 -> 409 MATCH_NOT_PLAYABLE
+        FestivalMatch semiFinalMatch = FestivalMatch.builder()
+                .matchId(205L)
+                .festivalId(FESTIVAL_ID)
+                .bracketRound(BracketRound.SEMIFINAL)
+                .positionNo(1)
+                .matchState(FestivalMatchState.IN_PROGRESS)
+                .build();
+        given(matchRepository.findByIdForUpdate(205L)).willReturn(Optional.of(semiFinalMatch));
+        given(matchSideRepository.findByMatchIdOrderBySideNoAsc(205L)).willReturn(List.of(
+                FestivalMatchSide.builder().matchId(205L).entrantId(DAUGHTER_ENTRANT_ID).sideNo(1).build(),
+                FestivalMatchSide.builder().matchId(205L).entrantId(303L).sideNo(2).build()
+        ));
+        given(matchRepository.findByFestivalId(FESTIVAL_ID)).willReturn(List.of(inProgressMatch, semiFinalMatch));
+        given(matchSideRepository.findByMatchIdIn(List.of(MATCH_ID, 205L))).willReturn(List.of(
+                FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(DAUGHTER_ENTRANT_ID).sideNo(1).build(),
+                FestivalMatchSide.builder().matchId(205L).entrantId(DAUGHTER_ENTRANT_ID).sideNo(1).build()
+        ));
+        assertThatThrownBy(() -> service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, 205L, new PinpointSubmitRequest("501", "1002", "2001")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MATCH_NOT_PLAYABLE);
+    }
+
+    @Test
+    @DisplayName("경기 상태가 IN_PROGRESS여도 이미 2승에 도달한 기록이 있으면 409 MATCH_ALREADY_FINISHED로 차단한다")
+    void throws409WhenAlreadyReachedTwoWinsDefensively() {
+        stubPlayableQuarterFinalMatch();
+        stubThreeQuestions();
+        given(festivalPlayRepository.findByFestivalQuestionIdIn(List.of(501L, 502L, 503L)))
+                .willReturn(List.of(
+                        play(1L, 501L, DAUGHTER_ENTRANT_ID, true),
+                        play(2L, 502L, DAUGHTER_ENTRANT_ID, true)
+                ));
+
+        assertThatThrownBy(() -> service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID, new PinpointSubmitRequest("503", "1007", "2005")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
