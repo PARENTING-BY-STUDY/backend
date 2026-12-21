@@ -469,6 +469,73 @@ class SpeedBingoSubmissionServiceTest {
     }
 
     @Test
+    @DisplayName("elapsedMs가 5000ms이면 정상 정답이고 5001ms이면 시간 초과 오답으로 처리한다")
+    void distinguishes5000msValidAnd5001msTimedOut() {
+        stubActiveMatch(BracketRound.QUARTERFINAL);
+        stubPersistedContent(createNineCells(), createNineQuestions(FIXED_NOW.minusSeconds(2)), List.of());
+        stubSolution(501L, 1001L);
+        stubSavePlayWithSequence();
+        given(opponentJudge.isOpponentCorrect(BracketRound.QUARTERFINAL)).willReturn(false);
+
+        SpeedBingoSubmitResponse atLimit = service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID, new SpeedBingoSubmitRequest("501", "1001", 5000)
+        );
+        assertThat(atLimit.correct()).isTrue();
+
+        SpeedBingoSubmitResponse overLimit = service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID, new SpeedBingoSubmitRequest("501", "1001", 5001)
+        );
+        assertThat(overLimit.correct()).isFalse();
+    }
+
+    @Test
+    @DisplayName("상대가 2줄을 먼저 완성하면 딸 패배로 경기가 종료되고 최종 결과를 반환한다")
+    void opponentWinsEarlyOnTwoLines() {
+        stubActiveMatch(BracketRound.SEMIFINAL);
+        List<FestivalPart> cells = createNineCells();
+        List<FestivalQuestion> questions = createNineQuestions(FIXED_NOW.minusSeconds(2));
+
+        List<FestivalPlay> existingPlays = List.of(
+                play(1L, 501L, DAUGHTER_ENTRANT_ID, false),
+                play(2L, 502L, DAUGHTER_ENTRANT_ID, false),
+                play(3L, 503L, DAUGHTER_ENTRANT_ID, false),
+                play(4L, 504L, DAUGHTER_ENTRANT_ID, false),
+                play(11L, 501L, OPPONENT_ENTRANT_ID, true),
+                play(12L, 502L, OPPONENT_ENTRANT_ID, true),
+                play(13L, 503L, OPPONENT_ENTRANT_ID, true),
+                play(14L, 504L, OPPONENT_ENTRANT_ID, true)
+        );
+        stubPersistedContent(cells, questions, existingPlays);
+        given(festivalPlayChoiceRepository.findByPlayIdInAndChoiceRole(any(), eq(FestivalPlayChoiceRole.BINGO_CELL)))
+                .willReturn(List.of(
+                        choice(11L, 1001L), choice(12L, 1002L), choice(13L, 1003L), choice(14L, 1004L)
+                ));
+        stubSolution(505L, 1007L);
+        stubSavePlayWithSequence();
+        given(opponentJudge.isOpponentCorrect(BracketRound.SEMIFINAL)).willReturn(true);
+
+        FestivalBracket eliminatedBracket = new FestivalBracket(
+                FESTIVAL_ID, BracketRound.SEMIFINAL, List.of(), List.of(), Map.of(), FestivalPlace.SEMIFINALIST
+        );
+        given(festivalBracketService.recordDaughterMatchResult(FESTIVAL_ID, MATCH_ID, 0, 2, false))
+                .willReturn(eliminatedBracket);
+        FestivalResultResponse expectedResult = new FestivalResultResponse("SEMI_FINAL_OUT", "B", "KNOWLEDGE", 1, 300, 11);
+        given(festivalResultFinalizer.finalizeFestivalResult(
+                FESTIVAL_ID, GAME_ID, YEAR, FestivalEventKind.SPEED_BINGO, FestivalPlace.SEMIFINALIST
+        )).willReturn(expectedResult);
+
+        SpeedBingoSubmitResponse response = service.submitAnswer(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID, new SpeedBingoSubmitRequest("505", "1001", 1900)
+        );
+
+        assertThat(response.myLines()).isZero();
+        assertThat(response.opponentLines()).isEqualTo(2);
+        assertThat(response.match().winner()).isEqualTo("OPPONENT");
+        assertThat(response.nextMatch()).isNull();
+        assertThat(response.result()).isEqualTo(expectedResult);
+    }
+
+    @Test
     @DisplayName("딸이 참가하지 않는 NPC 경기는 409 MATCH_NOT_PLAYABLE을 던진다")
     void throws409WhenNpcMatch() {
         given(daughterReader.findById(GAME_ID))
@@ -482,7 +549,7 @@ class SpeedBingoSubmissionServiceTest {
                         .festivalState(FestivalState.IN_PROGRESS)
                         .contentState(FestivalContentState.COMPLETED)
                         .build()));
-        given(matchRepository.findById(MATCH_ID))
+        given(matchRepository.findByIdForUpdate(MATCH_ID))
                 .willReturn(Optional.of(FestivalMatch.builder()
                         .matchId(MATCH_ID)
                         .festivalId(FESTIVAL_ID)
@@ -529,7 +596,7 @@ class SpeedBingoSubmissionServiceTest {
                 .positionNo(1)
                 .matchState(FestivalMatchState.IN_PROGRESS)
                 .build();
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
         given(entrantRepository.findByFestivalIdOrderBySeedNoAsc(FESTIVAL_ID))
                 .willReturn(List.of(
                         FestivalEntrant.builder().entrantId(DAUGHTER_ENTRANT_ID).festivalId(FESTIVAL_ID).seedNo(1).build(),

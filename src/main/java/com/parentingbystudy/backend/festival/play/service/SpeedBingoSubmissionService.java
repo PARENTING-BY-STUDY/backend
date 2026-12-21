@@ -190,7 +190,7 @@ public class SpeedBingoSubmissionService {
             throw new BusinessException(ErrorCode.FESTIVAL_EVENT_NOT_SELECTED);
         }
 
-        FestivalMatch match = matchRepository.findById(matchId)
+        FestivalMatch match = matchRepository.findByIdForUpdate(matchId)
                 .filter(found -> Objects.equals(found.getFestivalId(), festival.getFestivalId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
 
@@ -332,6 +332,9 @@ public class SpeedBingoSubmissionService {
 
     private SpeedBingoSubmitResponse submitAgainstFallback(FestivalMatch match, SpeedBingoSubmitRequest request) {
         SpeedBingoFallbackContent fallback = fallbackContentProvider.loadFallbackContent(match.getMatchId());
+        if (fallback.cells().size() < fallback.rounds().size()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
         String trimmedRoundId = request.roundId().trim();
 
         int roundIndex = -1;
