@@ -127,6 +127,20 @@ class SpeedBingoControllerTest {
     }
 
     @Test
+    @DisplayName("없는 딸 조회 시 404 GAME_NOT_FOUND를 반환한다")
+    void returns404WhenGameNotFound() throws Exception {
+        given(speedBingoQueryService.getSpeedBingoContent(10L, 999L, 1, 200L))
+                .willThrow(new BusinessException(ErrorCode.GAME_NOT_FOUND));
+
+        mockMvc.perform(get("/v1/games/999/years/1/festival/matches/200/speed-bingo")
+                        .header(HttpHeaders.AUTHORIZATION, TEST_AUTHORIZATION))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.statusCode").value(404))
+                .andExpect(jsonPath("$.businessCode").value("GAME_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("딸 정보를 찾을 수 없습니다."));
+    }
+
+    @Test
     @DisplayName("없는 경기 조회 시 404 MATCH_NOT_FOUND를 반환한다")
     void returns404WhenMatchNotFound() throws Exception {
         given(speedBingoQueryService.getSpeedBingoContent(10L, 1L, 1, 999L))

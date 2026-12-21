@@ -163,7 +163,8 @@ public class SpeedBingoQueryService {
             return buildFallbackResponse(matchId);
         }
 
-        if (bingoCells.size() != SpeedBingoBoardCalculator.REQUIRED_CELL_COUNT || questions.isEmpty()) {
+        if (bingoCells.size() != SpeedBingoBoardCalculator.REQUIRED_CELL_COUNT
+                || questions.size() != SpeedBingoBoardCalculator.REQUIRED_QUESTION_COUNT) {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
 
@@ -315,7 +316,7 @@ public class SpeedBingoQueryService {
 
         if (currentQuestion != null && !currentQuestion.isOpened()) {
             OffsetDateTime openedAt = OffsetDateTime.now(clock);
-            currentQuestion = festivalQuestionRepository.save(currentQuestion.withOpenedAtIfAbsent(openedAt));
+            festivalQuestionRepository.markOpenedIfAbsent(currentQuestion.getFestivalQuestionId(), openedAt);
         }
 
         Map<Long, Integer> partNoByPartId = new HashMap<>();

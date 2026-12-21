@@ -3,6 +3,7 @@ package com.parentingbystudy.backend.festival.play.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,12 +46,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
@@ -130,8 +131,6 @@ class SpeedBingoQueryServiceTest {
                 .willReturn(questions);
         given(festivalPlayRepository.findByFestivalQuestionIdIn(any()))
                 .willReturn(List.of());
-        given(festivalQuestionRepository.save(any(FestivalQuestion.class)))
-                .willAnswer(invocation -> invocation.getArgument(0));
 
         SpeedBingoContentResponse response = service.getSpeedBingoContent(MEMBER_ID, GAME_ID, YEAR, MATCH_ID);
 
@@ -146,10 +145,7 @@ class SpeedBingoQueryServiceTest {
         assertThat(response.myLines()).isZero();
         assertThat(response.opponentLines()).isZero();
 
-        ArgumentCaptor<FestivalQuestion> savedCaptor = ArgumentCaptor.forClass(FestivalQuestion.class);
-        verify(festivalQuestionRepository).save(savedCaptor.capture());
-        assertThat(savedCaptor.getValue().getFestivalQuestionId()).isEqualTo(501L);
-        assertThat(savedCaptor.getValue().getOpenedAt()).isEqualTo(OffsetDateTime.ofInstant(FIXED_INSTANT, SEOUL));
+        verify(festivalQuestionRepository).markOpenedIfAbsent(501L, OffsetDateTime.ofInstant(FIXED_INSTANT, SEOUL));
     }
 
     @Test
@@ -186,7 +182,11 @@ class SpeedBingoQueryServiceTest {
                 choice(802L, 1005L),
                 choice(803L, 1009L)
         );
-        given(festivalPlayChoiceRepository.findByPlayIdInAndChoiceRole(any(), any())).willReturn(choices);
+        Set<Long> expectedCorrectPlayIds = Set.of(701L, 702L, 703L, 801L, 802L, 803L);
+        given(festivalPlayChoiceRepository.findByPlayIdInAndChoiceRole(
+                eq(expectedCorrectPlayIds),
+                eq(FestivalPlayChoiceRole.BINGO_CELL)
+        )).willReturn(choices);
 
         SpeedBingoContentResponse response = service.getSpeedBingoContent(MEMBER_ID, GAME_ID, YEAR, MATCH_ID);
 
@@ -200,7 +200,7 @@ class SpeedBingoQueryServiceTest {
         assertThat(response.cells().get(2).marked()).isTrue();
         assertThat(response.cells().get(3).marked()).isFalse();
 
-        verify(festivalQuestionRepository, never()).save(any());
+        verify(festivalQuestionRepository, never()).markOpenedIfAbsent(any(), any());
     }
 
     @Test
@@ -422,8 +422,29 @@ class SpeedBingoQueryServiceTest {
     }
 
     @Test
-    @DisplayName("콘텐츠 생성 중이면 409 FESTIVAL_CONTENT_NOT_READY, 실패면 503 AI_SERVICE_UNAVAILABLE을 던진다")
+    @DisplayName("문항 수가 9개 미만으로 부분 저장되어 있으면 500 INTERNAL_SERVER_ERROR를 던진다")
+    void throws500WhenQuestionCountIsIncomplete() {
+        stubReadyMatchContext();
+        given(festivalPartRepository.findBySharedMatchIdAndPartKindOrderByPartNoAsc(MATCH_ID, FestivalPartKind.BINGO_CELL))
+                .willReturn(createBingoCells());
+        given(festivalQuestionRepository.findByMatchIdOrderByQuestionNoAsc(MATCH_ID))
+                .willReturn(createQuestions(null).subList(0, 5));
+
+        assertThatThrownBy(() -> service.getSpeedBingoContent(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    @DisplayName("콘텐츠 생성 대기·진행 중이면 409 FESTIVAL_CONTENT_NOT_READY, 실패면 503 AI_SERVICE_UNAVAILABLE을 던진다")
     void throws409Or503BasedOnContentState() {
+        stubMatchContextWithContentState(FestivalContentState.PENDING);
+        assertThatThrownBy(() -> service.getSpeedBingoContent(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FESTIVAL_CONTENT_NOT_READY);
+
         stubMatchContextWithContentState(FestivalContentState.PROCESSING);
         assertThatThrownBy(() -> service.getSpeedBingoContent(MEMBER_ID, GAME_ID, YEAR, MATCH_ID))
                 .isInstanceOf(BusinessException.class)
