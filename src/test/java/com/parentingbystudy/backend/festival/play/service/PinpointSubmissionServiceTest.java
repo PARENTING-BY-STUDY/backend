@@ -860,8 +860,7 @@ class PinpointSubmissionServiceTest {
                                 answerEvId,
                                 "50",
                                 "생물1.pdf",
-                                "p.3 · 12줄",
-                                "전체 청크 텍스트"
+                                "p.3 · 12줄"
                         )
                 ));
     }
