@@ -112,7 +112,7 @@ class FestivalEventControllerTest {
                         "SPEED_BINGO",
                         "READY",
                         null,
-                        new FestivalResultResponse("WINNER", "S", "KNOWLEDGE", 3, 600, 11)
+                        new FestivalResultResponse("CHAMPION", "S", "KNOWLEDGE", 3, 600, 11)
                 ));
 
         mockMvc.perform(get("/v1/games/1/years/1/festival/events")
@@ -121,7 +121,7 @@ class FestivalEventControllerTest {
                 .andExpect(jsonPath("$.festivalState").value("COMPLETED"))
                 .andExpect(jsonPath("$.selectedEvent").value("SPEED_BINGO"))
                 .andExpect(jsonPath("$.contentState").value("READY"))
-                .andExpect(jsonPath("$.result.place").value("WINNER"))
+                .andExpect(jsonPath("$.result.place").value("CHAMPION"))
                 .andExpect(jsonPath("$.result.grade").value("S"))
                 .andExpect(jsonPath("$.result.stat").value("KNOWLEDGE"))
                 .andExpect(jsonPath("$.result.statBonus").value(3))

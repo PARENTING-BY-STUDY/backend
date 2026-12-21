@@ -15,7 +15,7 @@ public record FestivalResultResponse(
 
     public static FestivalResultResponse of(FestivalEventKind eventKind, FestivalResult result) {
         return new FestivalResultResponse(
-                result.getRankRule().getPlaceCode().name(),
+                result.getRankRule().getPlaceCode().toApiCode(),
                 result.getRankRule().getGradeCode().name(),
                 eventKind.getStatType().name(),
                 result.resolveStatBonus(),
