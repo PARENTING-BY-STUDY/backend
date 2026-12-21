@@ -4,7 +4,6 @@ public record FestivalPartEvidenceSnapshot(
         Long partId,
         String documentId,
         String documentName,
-        String locator,
-        String sentence
+        String locator
 ) {
 }
