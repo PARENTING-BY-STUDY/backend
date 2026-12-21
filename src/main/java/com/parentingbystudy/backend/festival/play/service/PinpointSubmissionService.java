@@ -364,6 +364,9 @@ public class PinpointSubmissionService {
         }
 
         PinpointFallbackContent.FallbackAnswer answer = problem.answer();
+        if (answer == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
         PinpointFallbackContent.FallbackEvidence answerEvidence = problem.evidences().stream()
                 .filter(evidence -> evidence.evidenceId().equals(answer.evidenceId()))
                 .findFirst()
