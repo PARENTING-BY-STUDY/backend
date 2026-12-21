@@ -129,7 +129,7 @@ class FestivalBracketJpaIntegrationTest {
         assertThat(response.selectedEvent()).isEqualTo("SPEED_BINGO");
         assertThat(response.contentState()).isEqualTo("READY");
         assertThat(response.result()).isNotNull();
-        assertThat(response.result().place()).isEqualTo("WINNER");
+        assertThat(response.result().place()).isEqualTo("CHAMPION");
         assertThat(response.result().grade()).isEqualTo("S");
         assertThat(response.result().statBonus()).isEqualTo(3);
         assertThat(response.result().gold()).isEqualTo(600);
