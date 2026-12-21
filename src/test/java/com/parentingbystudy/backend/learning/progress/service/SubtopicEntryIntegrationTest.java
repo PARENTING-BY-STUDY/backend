@@ -7,6 +7,8 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -62,6 +64,7 @@ class SubtopicEntryIntegrationTest {
 
     private long member;
     private long game;
+    private long source;
     private long topic;
     private long progress;
     private final String key = UUID.randomUUID().toString();
@@ -82,7 +85,7 @@ class SubtopicEntryIntegrationTest {
                 INSERT INTO tbl_daughter (member_id, daughter_name, birth_month, birth_day, lifecycle_state)
                 VALUES (?, '테스트', 1, 1, 'RAISING') RETURNING daughter_id
                 """, Long.class, member);
-        long source = db.queryForObject("""
+        source = db.queryForObject("""
                 INSERT INTO tbl_source (content_hash, file_format, size_bytes)
                 VALUES (repeat(md5(?), 2), 'TXT', 100) RETURNING source_id
                 """, Long.class, fixture);
@@ -124,6 +127,40 @@ class SubtopicEntryIntegrationTest {
         assertEquals(0, chapterCount());
         db.update("UPDATE tbl_subtopic SET note_prepared_at = now() WHERE subtopic_id = ?", topic);
         assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "PROCESSING"})
+    void activeAttemptBlocksPreparedTopicUntilProcessingEnds(String status) {
+        long attempt = addAttempt(source, status);
+        for (boolean resume : new boolean[]{false, true}) {
+            var error = assertThrows(BusinessException.class,
+                    () -> service.enter(member, game, topic, resume, key));
+            assertEquals(ErrorCode.DOCUMENT_PROCESSING, error.getErrorCode());
+            assertEquals(409, error.getErrorCode().getStatus().value());
+        }
+        assertEquals(0, chapterCount());
+        assertNull(db.queryForObject(
+                "SELECT current_subtopic_id FROM tbl_subject_progress WHERE progress_id = ?", Long.class, progress));
+
+        db.update("UPDATE tbl_source_processing_attempt SET status_code = 'COMPLETED', finished_at = now() "
+                + "WHERE source_attempt_id = ?", attempt);
+        assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
+    }
+
+    @Test
+    void anotherSourcesActiveAttemptAndOwnFailedAttemptDoNotBlockEntry() {
+        addAttempt(source, "PROCESSING");
+        prepareSubject();
+        addAttempt(source, "FAILED");
+        assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
+    }
+
+    private long addAttempt(long sourceId, String status) {
+        return db.queryForObject("""
+                INSERT INTO tbl_source_processing_attempt (source_id, stage_code, attempt_no, status_code)
+                VALUES (?, 'CONTENT_GENERATION', 1, ?) RETURNING source_attempt_id
+                """, Long.class, sourceId, status);
     }
 
     @Test

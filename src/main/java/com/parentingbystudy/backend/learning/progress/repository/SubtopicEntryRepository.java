@@ -26,7 +26,11 @@ public class SubtopicEntryRepository {
     // DOC-API-013에서 만들어 둔 회원별 진도 행을 잠가 동시에 들어온 요청을 순서대로 처리한다.
     public Optional<Target> lockTarget(long memberId, long subtopicId) {
         var rows = entityManager.createNativeQuery("""
-                SELECT p.progress_id, s.note_prepared_at IS NOT NULL,
+                SELECT p.progress_id,
+                       s.note_prepared_at IS NOT NULL AND NOT EXISTS (
+                           SELECT 1 FROM tbl_source_processing_attempt a
+                           WHERE a.source_id = s.source_id AND a.status_code IN ('PENDING', 'PROCESSING')
+                       ) AS prepared,
                        p.current_subtopic_id, p.completed_at IS NOT NULL,
                        NOT EXISTS (SELECT 1 FROM tbl_subtopic earlier
                                    WHERE earlier.source_id = s.source_id AND earlier.sort_no < s.sort_no)
