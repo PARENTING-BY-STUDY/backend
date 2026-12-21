@@ -309,9 +309,8 @@ public class PinpointQueryService {
         if (snapshot == null) {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
-        String sentence = (snapshot.sentence() == null || snapshot.sentence().isBlank())
-                ? evidencePart.getDisplayText()
-                : snapshot.sentence();
+        // 검색용 청크 전체가 아니라 저장된 반박 근거 발췌 문장을 원문 문장으로 반환한다. (FES-API-014)
+        String sentence = evidencePart.getDisplayText();
 
         return new PinpointEvidenceResponse(
                 String.valueOf(evidencePart.getPartId()),

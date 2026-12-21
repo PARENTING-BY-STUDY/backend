@@ -8,7 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-// document 도메인 Service 머지 전 tbl_festival_part_evidence와 원문 근거 위치·청크 읽기 전용 조회 구현체 (FES-API-014)
+// document 도메인 Service 머지 전 tbl_festival_part_evidence와 원문 근거 위치 읽기 전용 조회 구현체 (FES-API-014)
 @Component
 @RequiredArgsConstructor
 public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReader {
@@ -22,21 +22,13 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
                    sl.line_start,
                    sl.line_end,
                    sl.heading,
-                   sl.paragraph_no,
-                   sc.chunk_text
+                   sl.paragraph_no
               FROM tbl_festival_part_evidence pe
               JOIN tbl_source_locator sl
                 ON sl.locator_id = pe.locator_id
               JOIN tbl_member_material mm
                 ON mm.source_id = sl.source_id
                AND mm.member_id = :memberId
-              LEFT JOIN LATERAL (
-                   SELECT c.chunk_text
-                     FROM tbl_source_chunk c
-                    WHERE c.locator_id = sl.locator_id
-                    ORDER BY c.chunk_id ASC
-                    LIMIT 1
-              ) sc ON TRUE
              WHERE pe.part_id IN (:partIds)
              ORDER BY pe.part_id ASC, pe.locator_id ASC
             """;
@@ -61,14 +53,12 @@ public class JdbcFestivalPartEvidenceReader implements FestivalPartEvidenceReade
                     Integer lineEnd = rs.getObject("line_end", Integer.class);
                     String heading = rs.getString("heading");
                     Integer paragraphNo = rs.getObject("paragraph_no", Integer.class);
-                    String chunkText = rs.getString("chunk_text");
 
                     return new FestivalPartEvidenceSnapshot(
                             partId,
                             documentId,
                             documentName == null ? "" : documentName,
-                            formatLocator(pageNo, lineStart, lineEnd, heading, paragraphNo),
-                            chunkText == null ? "" : chunkText
+                            formatLocator(pageNo, lineStart, lineEnd, heading, paragraphNo)
                     );
                 })
                 .list();
