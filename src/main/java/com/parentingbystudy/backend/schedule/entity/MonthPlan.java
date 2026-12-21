@@ -34,4 +34,11 @@ public class MonthPlan {
             this.planState = MonthPlanState.IN_PROGRESS;
         }
     }
+
+    public MonthPlan(Long daughterId, short gameYear, short gameMonth) {
+        this.daughterId = daughterId;
+        this.gameYear = gameYear;
+        this.gameMonth = gameMonth;
+        this.planState = MonthPlanState.PLANNING;
+    }
 }

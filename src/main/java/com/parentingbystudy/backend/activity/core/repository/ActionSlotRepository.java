@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface ActionSlotRepository
@@ -37,4 +38,13 @@ public interface ActionSlotRepository
             @Param("daughterId") Long daughterId,
             @Param("activityType") ActivityType activityType,
             @Param("status") ActionSlotStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT s FROM ActionSlot s
+        WHERE s.monthPlanId = :monthPlanId
+        ORDER BY s.slotNo
+        """)
+    List<ActionSlot> findByMonthPlanIdForUpdate(
+            @Param("monthPlanId") Long monthPlanId);
 }
