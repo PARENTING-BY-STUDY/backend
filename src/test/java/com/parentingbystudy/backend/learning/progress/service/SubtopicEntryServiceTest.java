@@ -54,7 +54,7 @@ class SubtopicEntryServiceTest {
         givenTarget(new Target(4, true, null, false, true));
         when(repository.unlock(4, 3)).thenReturn(true);
 
-        assertEquals(new SubtopicEntryResponse(3, 3L, true, false), service.enter(1, 2, 3, false, key));
+        assertEquals(new SubtopicEntryResponse("3", "3", true, false), service.enter(1, 2, 3, false, key));
         verify(repository).selectSubtopic(4, 3);
         verifyNoInteractions(monthly);
     }
@@ -64,7 +64,7 @@ class SubtopicEntryServiceTest {
         givenTarget(new Target(4, true, 3L, false, false));
         when(repository.unlock(4, 3)).thenReturn(false);
 
-        assertEquals(new SubtopicEntryResponse(3, 3L, false, false), service.enter(1, 2, 3, false, key));
+        assertEquals(new SubtopicEntryResponse("3", "3", false, false), service.enter(1, 2, 3, false, key));
         verify(repository, never()).selectSubtopic(anyLong(), anyLong());
         verifyNoInteractions(monthly);
     }
@@ -74,7 +74,7 @@ class SubtopicEntryServiceTest {
         givenTarget(new Target(4, true, 5L, false, true));
         when(repository.isUnlocked(4, 3)).thenReturn(true);
 
-        assertEquals(new SubtopicEntryResponse(3, 3L, false, false), service.enter(1, 2, 3, false, key));
+        assertEquals(new SubtopicEntryResponse("3", "3", false, false), service.enter(1, 2, 3, false, key));
         verify(repository, never()).unlock(anyLong(), anyLong());
         verify(repository, never()).selectSubtopic(anyLong(), anyLong());
         verifyNoInteractions(monthly);
@@ -86,7 +86,7 @@ class SubtopicEntryServiceTest {
         givenTarget(new Target(4, true, 5L, false, false));
         when(repository.unlock(4, 3)).thenReturn(false);
 
-        assertEquals(new SubtopicEntryResponse(3, 3L, false, true), service.enter(1, 2, 3, true, key));
+        assertEquals(new SubtopicEntryResponse("3", "3", false, true), service.enter(1, 2, 3, true, key));
         var order = inOrder(monthly, repository);
         order.verify(monthly).resume(2, 4, 3);
         order.verify(repository).unlock(4, 3);
@@ -97,7 +97,7 @@ class SubtopicEntryServiceTest {
     void alreadyResumedDoesNotChangeChapterOrProgressEvenOnReplay() {
         givenTarget(new Target(4, true, 5L, false, false));
         when(monthly.resume(2, 4, 3)).thenReturn(false);
-        var expected = new SubtopicEntryResponse(3, null, false, false);
+        var expected = new SubtopicEntryResponse("3", null, false, false);
 
         assertEquals(expected, service.enter(1, 2, 3, true, key));
         replaySavedRecord();

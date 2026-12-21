@@ -42,6 +42,7 @@ public class SubtopicEntryService {
             throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING);
         }
 
+        String responseId = Long.toString(subtopicId);
         // 일반 요청으로 이후 소주제를 임의로 열 수 없게 한다. 다음 소주제 결정은 월 전환 처리에서 맡는다.
         // 직접 재개는 기존 진도와 다른 후보도 가능하므로 월간 서비스에서 별도로 검증한다.
         if (resume) {
@@ -51,12 +52,12 @@ public class SubtopicEntryService {
                     .resume(gameId, target.progressId(), subtopicId);
             // DOC-API-014. 다른 요청이 먼저 재개했다면 현재 선택과 공개 기록을 건드리지 않는다.
             if (!resumed) {
-                return new SubtopicEntryResponse(subtopicId, null, false, false);
+                return new SubtopicEntryResponse(responseId, null, false, false);
             }
         } else if (!canOpenCurrent(target, subtopicId)) {
             // 지난 장을 다시 읽을 때는 현재 진도와 과목 완료 상태를 그대로 둔다.
             if (repository.isUnlocked(target.progressId(), subtopicId)) {
-                return new SubtopicEntryResponse(subtopicId, subtopicId, false, false);
+                return new SubtopicEntryResponse(responseId, responseId, false, false);
             }
             throw new BusinessException(ErrorCode.SUBTOPIC_NOT_FOUND);
         }
@@ -69,7 +70,7 @@ public class SubtopicEntryService {
         }
 
         // ERD 28에는 별도 장 번호가 없다. 한 소주제에 한 장이므로 소주제 번호를 장 번호로 반환한다.
-        return new SubtopicEntryResponse(subtopicId, subtopicId, newlyAdded, resume);
+        return new SubtopicEntryResponse(responseId, responseId, newlyAdded, resume);
     }
 
     private boolean canOpenCurrent(Target target, long subtopicId) {

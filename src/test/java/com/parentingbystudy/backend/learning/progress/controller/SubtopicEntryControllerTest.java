@@ -62,20 +62,24 @@ class SubtopicEntryControllerTest {
     @Test
     void authenticatedMemberIdComesFromSecurityContext() throws Exception {
         String key = UUID.randomUUID().toString();
-        when(service.enter(42, 2, 3, true, key)).thenReturn(new SubtopicEntryResponse(3, 3L, true, true));
+        when(service.enter(42, 2, 3, true, key)).thenReturn(new SubtopicEntryResponse("3", "3", true, true));
 
         authenticatedMvc(new MemberPrincipal(42, null), "ROLE_USER")
                 .perform(post("/v1/games/2/subtopics/3/entries")
                         .header("Idempotency-Key", key)
                         .contentType("application/json").content("{\"resume\":true}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subtopicId").isString())
+                .andExpect(jsonPath("$.subtopicId").value("3"))
+                .andExpect(jsonPath("$.chapterId").isString())
+                .andExpect(jsonPath("$.chapterId").value("3"));
         verify(service).enter(42, 2, 3, true, key);
     }
 
     @Test
     void alreadyResumedIncludesExplicitNullChapter() throws Exception {
         String key = UUID.randomUUID().toString();
-        when(service.enter(42, 2, 3, true, key)).thenReturn(new SubtopicEntryResponse(3, null, false, false));
+        when(service.enter(42, 2, 3, true, key)).thenReturn(new SubtopicEntryResponse("3", null, false, false));
 
         authenticatedMvc(new MemberPrincipal(42, null), "ROLE_USER")
                 .perform(post("/v1/games/2/subtopics/3/entries")
