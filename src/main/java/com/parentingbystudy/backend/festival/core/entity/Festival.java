@@ -75,6 +75,15 @@ public class Festival {
                 .build();
     }
 
+    public static Festival startSkipped(Long daughterId, int gameYear) {
+        return Festival.builder()
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .festivalState(FestivalState.SKIPPED)
+                .contentRetryCount(0)
+                .build();
+    }
+
     public boolean hasSelectedEvent() {
         return eventKind != null || festivalState == FestivalState.IN_PROGRESS;
     }
@@ -84,6 +93,16 @@ public class Festival {
                 .eventKind(selectedEventKind)
                 .festivalState(FestivalState.IN_PROGRESS)
                 .contentState(initialContentState)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    public Festival skip() {
+        return toBuilder()
+                .eventKind(null)
+                .festivalState(FestivalState.SKIPPED)
+                .contentState(null)
                 .contentFailureReason(null)
                 .contentFailureStep(null)
                 .build();
