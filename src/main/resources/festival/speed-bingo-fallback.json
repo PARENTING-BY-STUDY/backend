@@ -1,0 +1,25 @@
+{
+  "boardSize": 3,
+  "cells": [
+    { "cellId": "fallback-cell-1", "term": "트랜잭션" },
+    { "cellId": "fallback-cell-2", "term": "인덱스" },
+    { "cellId": "fallback-cell-3", "term": "정규화" },
+    { "cellId": "fallback-cell-4", "term": "외래 키" },
+    { "cellId": "fallback-cell-5", "term": "격리 수준" },
+    { "cellId": "fallback-cell-6", "term": "교착 상태" },
+    { "cellId": "fallback-cell-7", "term": "원자성" },
+    { "cellId": "fallback-cell-8", "term": "영속성" },
+    { "cellId": "fallback-cell-9", "term": "조인" }
+  ],
+  "rounds": [
+    { "roundId": "fallback-round-1", "text": "데이터베이스 상태를 바꾸는 작업의 논리적 단위입니다." },
+    { "roundId": "fallback-round-2", "text": "테이블 검색 속도를 높이기 위해 별도로 유지하는 자료 구조입니다." },
+    { "roundId": "fallback-round-3", "text": "데이터 중복을 줄이고 이상 현상을 막기 위해 테이블을 분해하는 과정입니다." },
+    { "roundId": "fallback-round-4", "text": "다른 테이블의 기본 키를 참조해 참조 무결성을 유지하는 제약입니다." },
+    { "roundId": "fallback-round-5", "text": "동시에 실행되는 트랜잭션 사이의 간섭 허용 범위를 정하는 기준입니다." },
+    { "roundId": "fallback-round-6", "text": "둘 이상의 트랜잭션이 서로의 잠금을 기다리며 멈춘 상태입니다." },
+    { "roundId": "fallback-round-7", "text": "트랜잭션 연산이 전부 반영되거나 전부 취소되어야 하는 성질입니다." },
+    { "roundId": "fallback-round-8", "text": "성공적으로 완료된 트랜잭션 결과가 장애 이후에도 유지되는 성질입니다." },
+    { "roundId": "fallback-round-9", "text": "둘 이상의 테이블 행을 관련 컬럼 기준으로 결합해 조회하는 연산입니다." }
+  ]
+}
