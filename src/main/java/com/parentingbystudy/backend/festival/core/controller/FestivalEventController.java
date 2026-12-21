@@ -3,8 +3,10 @@ package com.parentingbystudy.backend.festival.core.controller;
 import com.parentingbystudy.backend.festival.core.dto.request.FestivalSelectionRequest;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalEventsResponse;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalSelectionResponse;
+import com.parentingbystudy.backend.festival.core.dto.response.FestivalSkipResponse;
 import com.parentingbystudy.backend.festival.core.service.FestivalEventQueryService;
 import com.parentingbystudy.backend.festival.core.service.FestivalSelectionService;
+import com.parentingbystudy.backend.festival.core.service.FestivalSkipService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
@@ -35,6 +37,7 @@ public class FestivalEventController {
 
     private final FestivalEventQueryService festivalEventQueryService;
     private final FestivalSelectionService festivalSelectionService;
+    private final FestivalSkipService festivalSkipService;
     private final IdempotencyService idempotencyService;
 
     @GetMapping("/events")
@@ -77,6 +80,36 @@ public class FestivalEventController {
                             year,
                             request.eventType()
                     );
+                    return new IdempotencyResult<>(HttpStatus.OK.value(), response);
+                }
+        );
+
+        return ResponseEntity.status(result.statusCode()).body(result.body());
+    }
+
+    @PostMapping("/skips")
+    public ResponseEntity<JsonNode> skipFestival(
+            @PathVariable Long gameId,
+            @PathVariable int year,
+            @RequestHeader(value = IdempotencyKey.HEADER, required = false) String idempotencyKey,
+            HttpServletRequest httpRequest,
+            Authentication authentication
+    ) {
+        Long memberId = extractMemberId(authentication);
+        String operation = "POST " + httpRequest.getRequestURI();
+        Map<String, Object> target = Map.of("gameId", gameId, "year", year);
+
+        IdempotencyResult<JsonNode> result = idempotencyService.execute(
+                memberId,
+                idempotencyKey,
+                true,
+                operation,
+                target,
+                Map.of(),
+                () -> {
+                },
+                () -> {
+                    FestivalSkipResponse response = festivalSkipService.skipFestival(memberId, gameId, year);
                     return new IdempotencyResult<>(HttpStatus.OK.value(), response);
                 }
         );
