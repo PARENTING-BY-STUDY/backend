@@ -200,7 +200,9 @@ class AuthSecurityIntegrationTest {
 
     @Test
     void publicAndLogoutRequestsDoNotRequireUserAuthentication() throws Exception {
-        mvc.perform(bearer(post("/v1/auth/signup"), "invalid")).andExpect(status().isOk());
+        mvc.perform(bearer(post("/v1/auth/signup"), "invalid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode").value("SIGNUP_INPUT_INVALID"));
         mvc.perform(post("/v1/auth/logout")).andExpect(status().isOk());
         mvc.perform(bearer(post("/v1/auth/logout"), "invalid")).andExpect(status().isOk());
         String old = sessions.issue(1L);
@@ -443,10 +445,6 @@ class AuthSecurityIntegrationTest {
         @GetMapping({"/v1/test/protected", "/v1/members/me/entry"})
         Map<String, Long> protectedRequest(@AuthenticationPrincipal MemberPrincipal member) {
             return Map.of("memberId", member.memberId());
-        }
-
-        @PostMapping("/v1/auth/signup")
-        void signup() {
         }
 
         @PostMapping("/v1/auth/logout")
