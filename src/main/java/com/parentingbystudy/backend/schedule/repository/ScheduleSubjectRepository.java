@@ -41,35 +41,51 @@ public class ScheduleSubjectRepository {
                 .optional();
     }
 
+    // 추가 출제 시도는 초기 자료 처리 완료 여부에서 제외한다. (DOC-API-017)
     public boolean hasCompletedProcessing(long sourceId) {
         return jdbcClient.sql("""
-                    SELECT COUNT(*) = :stageCount
-                       AND COALESCE(
-                           BOOL_AND(status_code = 'COMPLETED'
-                                    AND applied_at IS NOT NULL),
-                           FALSE
-                       )
-                    FROM (
-                        SELECT DISTINCT ON (stage_code)
-                               stage_code, status_code, applied_at
-                        FROM tbl_source_processing_attempt
-                        WHERE source_id = :sourceId
-                        ORDER BY stage_code, attempt_no DESC
-                    ) latest
-                    """)
+                SELECT COUNT(*) = :stageCount
+                   AND COALESCE(
+                       BOOL_AND(status_code = 'COMPLETED'
+                                AND applied_at IS NOT NULL),
+                       FALSE
+                   )
+                FROM (
+                    SELECT DISTINCT ON (stage_code)
+                           stage_code, status_code, applied_at
+                    FROM tbl_source_processing_attempt
+                    WHERE source_id = :sourceId
+                      AND (erd_metadata(validation_result)->>'purpose')
+                          IS DISTINCT FROM 'EXTRA_QUESTION'
+                    ORDER BY stage_code, attempt_no DESC
+                ) latest
+                """)
                 .param("sourceId", sourceId)
                 .param("stageCount", PROCESSING_STAGE_COUNT)
                 .query(Boolean.class)
                 .single();
     }
 
+    // 초기 편성에 필요한 검증된 기본 문항만 집계한다. (SCH-001, DOC-004)
     public long countQuestions(long subtopicId, ActivityType activityType) {
         return jdbcClient.sql("""
-                    SELECT COUNT(*)
-                    FROM tbl_question
-                    WHERE subtopic_id = :subtopicId
-                      AND question_kind = :questionKind
-                    """)
+                SELECT COUNT(*)
+                FROM tbl_question q
+                WHERE q.subtopic_id = :subtopicId
+                  AND q.question_kind = :questionKind
+                  AND q.base_question_id IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM tbl_question_evidence e
+                      WHERE e.question_id = q.question_id
+                  )
+                  AND (q.question_kind <> 'MULTIPLE_CHOICE' OR (
+                      SELECT COUNT(*) = 4
+                         AND COUNT(*) FILTER (WHERE o.is_correct) = 1
+                      FROM tbl_question_option o
+                      WHERE o.question_id = q.question_id
+                  ))
+                """)
                 .param("subtopicId", subtopicId)
                 .param("questionKind", activityType.name())
                 .query(Long.class)

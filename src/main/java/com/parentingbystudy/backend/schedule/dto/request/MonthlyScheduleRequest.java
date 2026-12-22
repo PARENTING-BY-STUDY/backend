@@ -1,5 +1,8 @@
 package com.parentingbystudy.backend.schedule.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import tools.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -22,6 +25,43 @@ public record MonthlyScheduleRequest(
             String activityType,
 
             String documentId
-    ){
+    ) {
+        @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
+        public static SlotRequest fromJson(
+                @JsonProperty("position") JsonNode position,
+                @JsonProperty("activityType") JsonNode activityType,
+                @JsonProperty("documentId") JsonNode documentId) {
+
+            // JSON 자동 타입 변환을 방지하고 API 명세의 입력 타입을 검증한다. (SCH-API-001)
+            return new SlotRequest(
+                    readPosition(position),
+                    readString(activityType, "activityType"),
+                    readString(documentId, "documentId")
+            );
+        }
+
+        private static Integer readPosition(JsonNode node) {
+            if (node == null || node.isNull() || node.isMissingNode()) {
+                return null;
+            }
+
+            if (!node.isIntegralNumber() || !node.canConvertToInt()) {
+                throw new IllegalArgumentException("position은 정수여야 합니다.");
+            }
+
+            return node.intValue();
+        }
+
+        private static String readString(JsonNode node, String field) {
+            if (node == null || node.isNull() || node.isMissingNode()) {
+                return null;
+            }
+
+            if (!node.isString()) {
+                throw new IllegalArgumentException(field + "는 문자열이어야 합니다.");
+            }
+
+            return node.stringValue();
+        }
     }
 }

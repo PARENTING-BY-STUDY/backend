@@ -299,6 +299,13 @@ public class MonthlyScheduleService {
 
         if (slot.getActivityType() == selection.activityType()
                 && Objects.equals(currentDocumentId, selection.documentId())) {
+
+            // 편성 중에는 기존과 동일한 활동이라도 현재 과목의 학습 가능 상태를 다시 확인한다.
+            // 잠긴 일정의 변경 없는 행동칸은 기존 진행 기록을 보존한다. (SCH-API-001)
+            if (!planLocked) {
+                resolveProgressId(memberId, selection);
+            }
+
             return slot;
         }
 
