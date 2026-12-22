@@ -54,6 +54,28 @@ public class SubtopicEntryRepository {
                 (Boolean) row[3], (Boolean) row[4]));
     }
 
+    public Optional<Long> findMonthPlanId(long gameId, short year, short month) {
+        var rows = entityManager.createNativeQuery("""
+                SELECT month_plan_id FROM tbl_month_plan
+                WHERE daughter_id = :gameId AND game_year = :year AND game_month = :month
+                """)
+                .setParameter("gameId", gameId)
+                .setParameter("year", year)
+                .setParameter("month", month)
+                .getResultList();
+        return rows.isEmpty() ? Optional.empty() : Optional.of((Long) rows.getFirst());
+    }
+
+    // 편성만 하고 시작하지 않은 행동칸은 아직 학습한 것으로 보지 않는다.
+    public boolean hasStudied(long progressId) {
+        return !entityManager.createNativeQuery("""
+                SELECT 1 FROM tbl_action_slot
+                WHERE progress_id = :progressId AND status_code <> 'NOT_STARTED'
+                """)
+                .setParameter("progressId", progressId)
+                .getResultList().isEmpty();
+    }
+
     // 진도 행을 잠근 다음 조회해야 앞선 요청이 방금 공개한 장도 확인할 수 있다.
     public boolean isUnlocked(long progressId, long subtopicId) {
         return !entityManager.createNativeQuery("""
