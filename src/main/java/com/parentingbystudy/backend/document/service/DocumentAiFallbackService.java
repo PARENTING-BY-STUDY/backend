@@ -68,20 +68,47 @@ public class DocumentAiFallbackService {
         SourceProcessingAttempt attempt = current.get();
         int index = STAGES.indexOf(attempt.getStageCode());
 
-        if (attempt.getStatusCode() == SourceProcessingStatus.FAILED) {
-            // 최초 시도는 1번이다. 자동 재시도를 소진하면 마지막 실패 행을 유지한다. (DOC-API-004)
+        boolean failed = attempt.getStatusCode() == SourceProcessingStatus.FAILED;
+        if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
+            // 문항별 재생성은 AI-API-003에서 끝낸다. 여기서는 저장된 결과로 실제 편성 가능 여부만 확인한다.
+            var reason = findValidationFailure(sourceId);
+            if (reason.isPresent()) {
+                fallback.recordValidationFailure(attemptId, ErrorCode.AI_INPUT_UNPROCESSABLE.name(), reason.get());
+                failed = true;
+            }
+        }
+
+        if (failed) {
+            // 원본·단계별 최초 시도 이후 자동 재시도는 최대 3회다. 소진 후 DOC-API-003의
+            // 수동 요청은 한 번만 실행하며, 실패해도 자동 재시도 횟수를 초기화하지 않는다.
             if (fallback.countStageAttempts(sourceId, attempt.getStageCode().name()) > maxRetries) {
                 return Optional.of(SourceProcessingStatus.FAILED);
             }
             fallback.enqueue(sourceId, attempt.getStageCode().name(), now);
         } else {
-            // 문항별 재생성과 제외는 AI-API-003이 끝냈으므로 검증 완료 문항 수로 실패를 판단하지 않는다.
             if (index == STAGES.size() - 1) {
                 return Optional.of(SourceProcessingStatus.COMPLETED);
             }
             fallback.enqueue(sourceId, STAGES.get(index + 1).name(), now);
         }
         return Optional.of(SourceProcessingStatus.PENDING);
+    }
+
+    private Optional<String> findValidationFailure(long sourceId) {
+        var topics = fallback.findSubtopicContent(sourceId);
+        if (topics.isEmpty()) {
+            return Optional.of("학습 자료에 소주제가 없습니다.");
+        }
+        for (var topic : topics) {
+            if (!topic.isNoteReady()) {
+                return Optional.of("소주제 " + topic.getSubtopicId() + "의 정리 노트 또는 원문 근거가 부족합니다.");
+            }
+            // 서로 다른 활동의 문항을 합산하지 않는다. 한 활동이라도 한 칸을 채우면 된다. (DOC-009 S3-1)
+            if (topic.getCards() < 3 && topic.getOx() < 3 && topic.getChoices() < 3 && topic.getWritten() < 1) {
+                return Optional.of("소주제 " + topic.getSubtopicId() + "에 편성 가능한 학습 활동이 없습니다.");
+            }
+        }
+        return Optional.empty();
     }
 
     /**
