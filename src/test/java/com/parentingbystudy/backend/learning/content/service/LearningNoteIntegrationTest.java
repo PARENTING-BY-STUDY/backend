@@ -2,8 +2,11 @@ package com.parentingbystudy.backend.learning.content.service;
 
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
+import com.parentingbystudy.backend.global.security.MemberPrincipal;
+import com.parentingbystudy.backend.learning.content.controller.LearningNoteController;
 import com.parentingbystudy.backend.learning.content.dto.response.LearningNoteResponse.Source;
 import com.parentingbystudy.backend.learning.content.repository.LearningNoteRepository;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
@@ -12,6 +15,7 @@ import com.parentingbystudy.backend.learning.progress.service.SubtopicEntryServi
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -21,6 +25,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -30,6 +38,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes = LearningNoteIntegrationTest.Config.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
@@ -89,7 +99,7 @@ class LearningNoteIntegrationTest {
                 INSERT INTO tbl_source_locator (locator_id,source_id,heading,line_start,line_end)
                 VALUES (803,301,'식물',7,9);
                 INSERT INTO tbl_note_block_evidence (block_id,locator_id,evidence_excerpt)
-                VALUES (702,801,'가'),(702,802,'나'),(703,803,'다');
+                VALUES (701,801,'요약 근거'),(702,801,'가'),(702,802,'나'),(703,803,'다'),(704,802,'호흡 근거');
                 """);
     }
 
@@ -105,10 +115,33 @@ class LearningNoteIntegrationTest {
         assertEquals(2, blocks.size());
         assertEquals("첫째 칸", blocks.getFirst().content());
         assertEquals(List.of(new Source("401", "p.3"), new Source("401", "p.5")), blocks.getFirst().sources());
-        assertTrue(blocks.getLast().sources().isEmpty());
+        assertEquals(List.of(new Source("401", "p.5")), blocks.getLast().sources());
         assertEquals(note, notes.read(101, 201, 401));
         assertEquals(1, db.queryForObject("SELECT count(*) FROM tbl_chapter_unlock WHERE progress_id=601", Integer.class));
         assertEquals("502", notes.read(102, 202, 402).currentChapterId());
+    }
+
+    @Test
+    void missingEvidenceInOneBlockPreventsPartialDisclosure() {
+        entry.enter(101, 201, 503, false, UUID.randomUUID().toString());
+        db.update("DELETE FROM tbl_note_block_evidence WHERE block_id=701");
+        assertError(ErrorCode.DOCUMENT_PROCESSING, 201, 401);
+    }
+
+    @Test
+    void previousChapterRequiresNonBlankEvidence() {
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501),(601,503)");
+        db.update("UPDATE tbl_note_block_evidence SET evidence_excerpt=? WHERE block_id=701", "  \t\n");
+        assertError(ErrorCode.DOCUMENT_PROCESSING, 201, 401);
+    }
+
+    @Test
+    void onlyValidSourcesRemainWhenOneExcerptIsBlank() {
+        entry.enter(101, 201, 503, false, UUID.randomUUID().toString());
+        db.update("UPDATE tbl_note_block_evidence SET evidence_excerpt='' WHERE block_id=702 AND locator_id=801");
+        var block = notes.read(101, 201, 401).chapters().getFirst().blocks().getFirst();
+        assertEquals(List.of(new Source("401", "p.3")), block.sources());
     }
 
     @Test
@@ -163,6 +196,10 @@ class LearningNoteIntegrationTest {
                     VALUES (502,?,?,jsonb_build_object('content',cast(? as text),'extra','내부값'))
                     """, i + 2, types.get(i), "내용" + i);
         }
+        db.update("""
+                INSERT INTO tbl_note_block_evidence(block_id,locator_id,evidence_excerpt)
+                SELECT block_id,802,'근거' FROM tbl_note_block WHERE subtopic_id=502 AND block_no > 1
+                """);
         var blocks = notes.read(102, 202, 402).chapters().getFirst().blocks();
         assertEquals(10, blocks.size());
         for (int i = 0; i < types.size(); i++) {
@@ -188,7 +225,45 @@ class LearningNoteIntegrationTest {
     @Test
     void lockedSubjectCannotExposeNotes() {
         db.update("UPDATE tbl_member_material SET quota_locked=true WHERE material_id=401");
-        assertError(ErrorCode.DOCUMENT_ACCESS_DENIED, 201, 401);
+        var error = assertThrows(BusinessException.class, () -> notes.read(101, 201, 401));
+        assertEquals(ErrorCode.SUBSCRIPTION_REQUIRED, error.getErrorCode());
+        assertEquals("구독해야 자료를 볼 수 있습니다.", error.getMessage());
+    }
+
+    @Test
+    void lockedSubjectOfOtherMemberStaysAccessDenied() {
+        db.update("UPDATE tbl_member_material SET quota_locked=true WHERE material_id=402");
+        assertError(ErrorCode.DOCUMENT_ACCESS_DENIED, 201, 402);
+    }
+
+    // 같은 잠긴 과목을 소유자와 다른 회원이 요청했을 때 실제 서비스 예외가 HTTP 응답까지 유지되어야 한다.
+    @ParameterizedTest
+    @CsvSource({
+            "102,202,SUBSCRIPTION_REQUIRED,구독해야 자료를 볼 수 있습니다.",
+            "101,201,DOCUMENT_ACCESS_DENIED,다른 회원의 자료에 접근할 수 없습니다."
+    })
+    void lockedNoteResponseUsesOwnerSpecificMessage(long member, long game, String code, String message) throws Exception {
+        db.update("UPDATE tbl_member_material SET quota_locked=true WHERE material_id=402");
+        var mvc = MockMvcBuilders.standaloneSetup(new LearningNoteController(notes))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var previous = SecurityContextHolder.getContext();
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new MemberPrincipal(member, "test@example.com"), null, List.of()));
+        try {
+            SecurityContextHolder.setContext(context);
+            mvc.perform(get("/v1/games/{gameId}/subjects/402/note", game))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.statusCode").value(403))
+                    .andExpect(jsonPath("$.businessCode").value(code))
+                    .andExpect(jsonPath("$.message").value(message))
+                    .andExpect(jsonPath("$.chapters").doesNotExist())
+                    .andExpect(jsonPath("$.links").doesNotExist());
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
+        assertEquals("구독 회원만 이용할 수 있습니다.", new BusinessException(ErrorCode.SUBSCRIPTION_REQUIRED).getMessage());
     }
 
     @Test
