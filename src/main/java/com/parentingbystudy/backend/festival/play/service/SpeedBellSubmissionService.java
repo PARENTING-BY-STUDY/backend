@@ -62,7 +62,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SpeedBellSubmissionService {
 
     public static final int ROUND_TIME_LIMIT_MS = 3_000;
-    public static final int MAX_ELAPSED_DRIFT_MS = 2_000;
+    public static final int MAX_ELAPSED_DRIFT_MS = 500;
     public static final int REQUIRED_TOTAL_ROUNDS = 10;
 
     static final String ACTION_STRIKE = "STRIKE";
@@ -337,9 +337,7 @@ public class SpeedBellSubmissionService {
     }
 
     private void validateContentReady(FestivalContentState contentState) {
-        if (contentState == FestivalContentState.FAILED) {
-            throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
-        }
+        // 채점 API는 AI 서버를 호출하지 않으므로 미완료·실패 모두 409 FESTIVAL_CONTENT_NOT_READY로 차단한다. (FES-API-004)
         if (contentState != FestivalContentState.COMPLETED) {
             throw new BusinessException(ErrorCode.FESTIVAL_CONTENT_NOT_READY);
         }
@@ -510,13 +508,17 @@ public class SpeedBellSubmissionService {
                 match.getBracketRound()
         );
 
+        int recordedReactionMs = outcome.daughterAction() == FestivalPlayActionKind.TIMED_OUT
+                ? Math.max(request.elapsedMs(), ROUND_TIME_LIMIT_MS)
+                : request.elapsedMs();
+
         festivalPlayRepository.save(FestivalPlay.builder()
                 .festivalQuestionId(currentQuestion.getFestivalQuestionId())
                 .entrantId(participants.daughterEntrantId())
                 .actionKind(outcome.daughterAction())
                 .isCorrect(outcome.daughterCorrect())
                 .scoreDelta(outcome.daughterDelta())
-                .reactionMs(request.elapsedMs())
+                .reactionMs(recordedReactionMs)
                 .playedAt(now)
                 .build());
 
@@ -638,8 +640,12 @@ public class SpeedBellSubmissionService {
             int elapsedMs,
             OffsetDateTime now
     ) {
+        // 카드 조회(FES-API-015)로 공개되지 않은 라운드의 직접 제출은 시간 검증 우회이므로 차단한다. (FES-API-004)
         if (question.getOpenedAt() == null) {
-            return false;
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    List.of(new ErrorResponse.FieldError("roundId", "아직 공개되지 않은 라운드입니다."))
+            );
         }
         long serverElapsedMs = Duration.between(question.getOpenedAt(), now).toMillis();
         long nonNegativeServerElapsedMs = Math.max(0L, serverElapsedMs);

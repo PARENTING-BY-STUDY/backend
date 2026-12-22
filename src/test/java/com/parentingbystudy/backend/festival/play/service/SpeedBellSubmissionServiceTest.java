@@ -282,13 +282,12 @@ class SpeedBellSubmissionServiceTest {
     }
 
     @Test
-    @DisplayName("공개 시각 대비 비정상적으로 조작된 elapsedMs는 400 INVALID_INPUT으로 거절한다")
+    @DisplayName("미공개 라운드(opened_at=null) 제출과 500ms 허용 오차를 초과한 elapsedMs 조작은 400 INVALID_INPUT으로 거절한다")
     void rejectsManipulatedElapsedMsAgainstOpenedAt() {
         stubActiveSpeedBellMatch(BracketRound.QUARTERFINAL);
-        // 서버에서는 2.9초가 지났는데 클라이언트가 0.1초라고 속여 STRIKE 전송 (차이 2800ms > 2000ms)
-        OffsetDateTime openedAt = OffsetDateTime.ofInstant(NOW_INSTANT.minusMillis(2900), KST);
-        List<FestivalQuestion> questions = buildTenQuestions(openedAt);
-        given(festivalQuestionRepository.findByMatchIdOrderByQuestionNoAsc(MATCH_ID)).willReturn(questions);
+        // 1) 미공개 라운드(opened_at=null) 직접 제출 차단
+        List<FestivalQuestion> unopenedQuestions = buildTenQuestions(null);
+        given(festivalQuestionRepository.findByMatchIdOrderByQuestionNoAsc(MATCH_ID)).willReturn(unopenedQuestions);
         given(festivalPlayRepository.findByFestivalQuestionIdIn(any())).willReturn(List.of());
         stubQuestionParts(501L, 1001L, 1002L);
         given(festivalSolutionRepository.findByFestivalQuestionIdAndAnswerRoleAndAnswerSlot(
@@ -297,7 +296,29 @@ class SpeedBellSubmissionServiceTest {
 
         assertThatThrownBy(() -> service.submitStrike(
                 MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
-                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 100)
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_INPUT);
+
+        // 2) 서버 2.0초 경과 시점에 0.8초로 축소 조작(차이 1200ms > 500ms) -> 400
+        OffsetDateTime openedAt = OffsetDateTime.ofInstant(NOW_INSTANT.minusMillis(2000), KST);
+        given(festivalQuestionRepository.findByMatchIdOrderByQuestionNoAsc(MATCH_ID))
+                .willReturn(buildTenQuestions(openedAt));
+
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 800)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_INPUT);
+
+        // 3) 서버 2.0초 경과 시점에 2.6초로 부풀림(차이 600ms > 500ms) -> 400
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 2600)
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -486,9 +507,19 @@ class SpeedBellSubmissionServiceTest {
     }
 
     @Test
-    @DisplayName("권한 위반(403), 없는 경기(404), 종목 불일치·NPC 경기·종료 경기(409)를 명세 오류 코드로 차단한다")
+    @DisplayName("없는 딸·경기(404), 권한 위반(403), 종목 불일치·NPC 경기·종료 경기·콘텐츠 미준비(409)를 명세 오류 코드로 차단한다")
     void rejectsForbiddenNotFoundAndConflictStates() {
-        // 다른 회원 딸 -> 403
+        // 없는 딸 -> 404 GAME_NOT_FOUND
+        given(daughterReader.findById(GAME_ID)).willReturn(Optional.empty());
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.GAME_NOT_FOUND);
+
+        // 다른 회원 딸 -> 403 GAME_ACCESS_DENIED
         given(daughterReader.findById(GAME_ID))
                 .willReturn(Optional.of(new FestivalDaughterSnapshot(GAME_ID, 999L, "다른딸", 1, 10, false)));
         assertThatThrownBy(() -> service.submitStrike(
@@ -520,7 +551,7 @@ class SpeedBellSubmissionServiceTest {
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.FESTIVAL_EVENT_NOT_SELECTED);
 
-        // 종료된 경기 -> 409 MATCH_ALREADY_FINISHED
+        // 없는 경기 -> 404 MATCH_NOT_FOUND
         given(festivalRepository.findByDaughterIdAndGameYear(GAME_ID, YEAR)).willReturn(Optional.of(
                 Festival.builder()
                         .festivalId(FESTIVAL_ID)
@@ -531,24 +562,47 @@ class SpeedBellSubmissionServiceTest {
                         .contentState(FestivalContentState.COMPLETED)
                         .build()
         ));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MATCH_NOT_FOUND);
+
+        // NPC끼리 경기 -> 409 MATCH_NOT_PLAYABLE
         given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(
                 FestivalMatch.builder()
                         .matchId(MATCH_ID)
                         .festivalId(FESTIVAL_ID)
                         .bracketRound(BracketRound.QUARTERFINAL)
-                        .positionNo(1)
+                        .positionNo(2)
                         .matchState(FestivalMatchState.COMPLETED)
                         .build()
         ));
         given(entrantRepository.findByFestivalIdOrderBySeedNoAsc(FESTIVAL_ID)).willReturn(List.of(
                 FestivalEntrant.builder().entrantId(DAUGHTER_ENTRANT_ID).festivalId(FESTIVAL_ID).seedNo(1).build(),
-                FestivalEntrant.builder().entrantId(OPPONENT_ENTRANT_ID).festivalId(FESTIVAL_ID).opponentId(1).seedNo(2).build()
+                FestivalEntrant.builder().entrantId(OPPONENT_ENTRANT_ID).festivalId(FESTIVAL_ID).opponentId(1).seedNo(2).build(),
+                FestivalEntrant.builder().entrantId(303L).festivalId(FESTIVAL_ID).opponentId(2).seedNo(3).build()
         ));
+        given(matchSideRepository.findByMatchIdOrderBySideNoAsc(MATCH_ID)).willReturn(List.of(
+                FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(OPPONENT_ENTRANT_ID).sideNo(1).build(),
+                FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(303L).sideNo(2).build()
+        ));
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MATCH_NOT_PLAYABLE);
+
+        // 종료된 경기 -> 409 MATCH_ALREADY_FINISHED
         given(matchSideRepository.findByMatchIdOrderBySideNoAsc(MATCH_ID)).willReturn(List.of(
                 FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(DAUGHTER_ENTRANT_ID).sideNo(1).sideResult(FestivalMatchSideResult.WIN).build(),
                 FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(OPPONENT_ENTRANT_ID).sideNo(2).sideResult(FestivalMatchSideResult.LOSE).build()
         ));
-
         assertThatThrownBy(() -> service.submitStrike(
                 MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
                 new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
@@ -556,6 +610,37 @@ class SpeedBellSubmissionServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+
+        // 콘텐츠 생성 FAILED 상태 -> 채점 API는 503이 아니라 409 FESTIVAL_CONTENT_NOT_READY
+        given(festivalRepository.findByDaughterIdAndGameYear(GAME_ID, YEAR)).willReturn(Optional.of(
+                Festival.builder()
+                        .festivalId(FESTIVAL_ID)
+                        .daughterId(GAME_ID)
+                        .gameYear(YEAR)
+                        .eventKind(FestivalEventKind.SPEED_BELL)
+                        .festivalState(FestivalState.IN_PROGRESS)
+                        .contentState(FestivalContentState.FAILED)
+                        .build()
+        ));
+        FestivalMatch activeMatch = FestivalMatch.builder()
+                .matchId(MATCH_ID)
+                .festivalId(FESTIVAL_ID)
+                .bracketRound(BracketRound.QUARTERFINAL)
+                .positionNo(1)
+                .matchState(FestivalMatchState.IN_PROGRESS)
+                .build();
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(activeMatch));
+        given(matchRepository.findByFestivalId(FESTIVAL_ID)).willReturn(List.of(activeMatch));
+        given(matchSideRepository.findByMatchIdIn(eq(List.of(MATCH_ID)))).willReturn(List.of(
+                FestivalMatchSide.builder().matchId(MATCH_ID).entrantId(DAUGHTER_ENTRANT_ID).sideNo(1).build()
+        ));
+        assertThatThrownBy(() -> service.submitStrike(
+                MEMBER_ID, GAME_ID, YEAR, MATCH_ID,
+                new SpeedBellStrikeRequest("501", "1002", "STRIKE", 400)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FESTIVAL_CONTENT_NOT_READY);
     }
 
     private void stubActiveSpeedBellMatch(BracketRound round) {

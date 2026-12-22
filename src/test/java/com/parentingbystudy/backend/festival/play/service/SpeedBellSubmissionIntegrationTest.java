@@ -106,6 +106,9 @@ class SpeedBellSubmissionIntegrationTest {
     private FestivalResultRepository resultRepository;
 
     @Autowired
+    private SpeedBellQueryService speedBellQueryService;
+
+    @Autowired
     private SpeedBellSubmissionService speedBellSubmissionService;
 
     @Test
@@ -157,16 +160,18 @@ class SpeedBellSubmissionIntegrationTest {
                 .sideNo(2)
                 .build());
 
-        List<RoundFixture> fixtures = createTenRounds(finalMatch.getMatchId(), subtopicId);
+        List<RoundFixture> fixtures = createTenRounds(finalMatch.getMatchId(), subtopicId, null);
         entityManager.flush();
         entityManager.clear();
 
         SpeedBellStrikeResponse lastResponse = null;
         for (int i = 0; i < fixtures.size(); i++) {
             RoundFixture fixture = fixtures.get(i);
-            // 일치 라운드(홀수 번)는 500ms 선타격, 불일치 라운드(짝수 번)는 PASS
+            // 실제 흐름대로 먼저 카드 조회(FES-API-015)로 opened_at을 기록한 뒤 타격 제출(FES-API-004)을 수행한다
+            speedBellQueryService.getSpeedBellContent(memberId, daughterId, 1, finalMatch.getMatchId());
+
             String action = fixture.matched() ? "STRIKE" : "PASS";
-            int elapsedMs = fixture.matched() ? 500 : 1000;
+            int elapsedMs = fixture.matched() ? 200 : 250;
             lastResponse = speedBellSubmissionService.submitStrike(
                     memberId,
                     daughterId,
@@ -286,7 +291,7 @@ class SpeedBellSubmissionIntegrationTest {
                 .sideNo(2)
                 .build());
 
-        List<RoundFixture> fixtures = createTenRounds(match.getMatchId(), subtopicId);
+        List<RoundFixture> fixtures = createTenRounds(match.getMatchId(), subtopicId, OffsetDateTime.now().minusNanos(800_000_000L));
         // 1라운드(일치) PASS -> 딸 0, 상대 1
         SpeedBellStrikeResponse first = speedBellSubmissionService.submitStrike(
                 memberId, daughterId, 1, match.getMatchId(),
@@ -294,7 +299,7 @@ class SpeedBellSubmissionIntegrationTest {
                         String.valueOf(fixtures.get(0).questionId()),
                         String.valueOf(fixtures.get(0).questionCardId()),
                         "PASS",
-                        1000
+                        800
                 )
         );
         assertThat(first.myScore()).isEqualTo(0);
@@ -307,7 +312,7 @@ class SpeedBellSubmissionIntegrationTest {
                         String.valueOf(fixtures.get(1).questionId()),
                         String.valueOf(fixtures.get(1).answerCardId()),
                         "STRIKE",
-                        400
+                        600
                 )
         );
         assertThat(second.matched()).isFalse();
@@ -328,9 +333,8 @@ class SpeedBellSubmissionIntegrationTest {
                 .isEqualTo(ErrorCode.QUESTION_ALREADY_ANSWERED);
     }
 
-    private List<RoundFixture> createTenRounds(Long matchId, Long subtopicId) {
+    private List<RoundFixture> createTenRounds(Long matchId, Long subtopicId, OffsetDateTime openedAt) {
         List<RoundFixture> fixtures = new ArrayList<>();
-        OffsetDateTime openedAt = OffsetDateTime.now().minusSeconds(1);
         for (int no = 1; no <= 10; no++) {
             boolean matched = (no % 2 == 1);
             FestivalQuestion question = questionRepository.save(FestivalQuestion.builder()
