@@ -28,5 +28,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 
     boolean existsByEmail(String email);
 
+    @Query("SELECT COUNT(member) > 0 FROM Member member WHERE LOWER(member.email) = :email")
+    boolean existsByNormalizedEmail(@Param("email") String email);
+
     boolean existsByNickname(String nickname);
 }

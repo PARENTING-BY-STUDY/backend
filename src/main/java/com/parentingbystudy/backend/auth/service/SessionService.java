@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 
@@ -45,6 +46,11 @@ public class SessionService {
 
     @Transactional
     public String issue(long memberId) {
+        return issueWithExpiry(memberId).accessToken();
+    }
+
+    @Transactional
+    public IssuedSession issueWithExpiry(long memberId) {
         // 회원별 세션 잠금으로 기존 세션 종료와 새 발급을 한 번에 처리한다.
         repository.lockMemberSessions(memberId);
         memberService.requireMember(memberId);
@@ -54,7 +60,8 @@ public class SessionService {
         UUID jti = UUID.randomUUID();
         repository.save(new Session(memberId, jti, now));
         memberService.updateLastLogin(memberId, now);
-        return tokenProvider.issue(memberId, jti, now);
+        String accessToken = tokenProvider.issue(memberId, jti, now);
+        return new IssuedSession(accessToken, now.plus(idleTimeout).atZone(KOREA).toOffsetDateTime());
     }
 
     @Transactional(noRollbackFor = BusinessException.class)
@@ -110,6 +117,9 @@ public class SessionService {
         repository.lockMemberSessions(memberId);
         memberService.requireMember(memberId);
         repository.revokeActiveSessions(memberId, reason, clock.instant());
+    }
+
+    public record IssuedSession(String accessToken, OffsetDateTime expiresAt) {
     }
 
     public record AuthenticatedSession(MemberPrincipal principal, boolean withdrawalPending) {
