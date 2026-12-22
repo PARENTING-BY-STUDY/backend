@@ -263,6 +263,8 @@ class FestivalResultServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.FESTIVAL_EVENT_NOT_SELECTED);
+
+        verify(rewardGranter, never()).grantReward(any(), any(), anyInt(), anyInt());
     }
 
     @Test

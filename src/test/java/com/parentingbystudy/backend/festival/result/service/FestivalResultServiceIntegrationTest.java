@@ -16,6 +16,7 @@ import com.parentingbystudy.backend.festival.result.entity.FestivalResult;
 import com.parentingbystudy.backend.festival.result.repository.FestivalResultRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +51,9 @@ class FestivalResultServiceIntegrationTest {
     private JdbcClient jdbcClient;
 
     @Autowired
+    private EntityManager entityManager;
+
+    @Autowired
     private FestivalRepository festivalRepository;
 
     @Autowired
@@ -79,6 +83,9 @@ class FestivalResultServiceIntegrationTest {
         );
 
         assertThat(response).isEqualTo(new FestivalResultResponse("CHAMPION", "S", "KNOWLEDGE", 3, 600, 11));
+
+        entityManager.flush();
+        entityManager.clear();
 
         // 딸 지식 스탯(+3)과 회원 금화(+600G) 실제 반영 확인
         assertThat(queryDaughterStat(daughterId, "knowledge")).isEqualTo(13);
@@ -178,10 +185,45 @@ class FestivalResultServiceIntegrationTest {
         assertThat(festivalResultRepository.findByFestivalId(skipped.getFestivalId())).isEmpty();
     }
 
+    @Test
+    @DisplayName("스탯이 이미 상한 200이면 실제 증가량 0을 기록하고 금화는 기준 금액 전액 지급한다")
+    void recordsZeroStatDeltaAndGrantsFullGoldWhenAlreadyAt200() {
+        Long memberId = insertMember("fes-reward-5@example.test", "보상테스터5", 400);
+        Long daughterId = insertDaughter(memberId, "예은", 4, 10, 0, 0, 0, 200);
+        Festival festival = festivalRepository.save(Festival.startSelection(
+                daughterId, 4, FestivalEventKind.WORD_PUZZLE, FestivalContentState.COMPLETED
+        ));
+
+        FestivalResultResponse response = festivalResultFinalizer.finalizeFestivalResult(
+                festival.getFestivalId(),
+                daughterId,
+                4,
+                FestivalEventKind.WORD_PUZZLE,
+                FestivalPlace.RUNNER_UP
+        );
+
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(response).isEqualTo(new FestivalResultResponse("RUNNER_UP", "A", "SENSITIVITY", 0, 450, 11));
+        assertThat(queryDaughterStat(daughterId, "sensitivity")).isEqualTo(200);
+        assertThat(queryMemberGold(memberId)).isEqualTo(850);
+
+        FestivalResult savedResult = festivalResultRepository.findByFestivalId(festival.getFestivalId()).orElseThrow();
+        assertThat(savedResult.getGrantedStatDelta()).isEqualTo(0);
+        assertThat(savedResult.getGrantedGold()).isEqualTo(450);
+    }
+
     private Long insertMember(String email, String nickname, int goldBalance) {
         return jdbcClient.sql("""
-                        INSERT INTO tbl_member (email, nickname, gold_balance)
-                        VALUES (:email, :nickname, :goldBalance)
+                        INSERT INTO tbl_member (
+                            email, nickname, gold_balance,
+                            terms_agreed_at, privacy_agreed_at, free_hint_next_reset_at
+                        )
+                        VALUES (
+                            :email, :nickname, :goldBalance,
+                            CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '24 hours'
+                        )
                         RETURNING member_id
                         """)
                 .param("email", email)
