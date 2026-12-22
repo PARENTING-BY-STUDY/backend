@@ -10,13 +10,11 @@ public interface FestivalContentGenerationStarter {
     FestivalContentState startGeneration(Long festivalId, Long daughterId, int gameYear, FestivalEventKind eventKind);
 
     // 최종 실패(FAILED) 이후 성공한 단계 결과를 재사용할 수 있도록 실패 단계를 함께 전달해 재시도를 시작한다 (FES-API-010, D-수확제-02)
-    default FestivalContentState retryGeneration(
+    FestivalContentState retryGeneration(
             Long festivalId,
             Long daughterId,
             int gameYear,
             FestivalEventKind eventKind,
             FestivalFailureStep previousFailureStep
-    ) {
-        return startGeneration(festivalId, daughterId, gameYear, eventKind);
-    }
+    );
 }
