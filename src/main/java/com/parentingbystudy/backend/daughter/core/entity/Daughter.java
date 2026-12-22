@@ -20,6 +20,10 @@ public class Daughter {
     private static final int INITIAL_AGE = 12;
     private static final int YEARS_PER_APPEARANCE_STAGE = 2;
 
+    public static final int MIN_STAT = 0;
+    public static final int MAX_AFFECTION = 100;
+    public static final int MAX_STRESS = 200;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "daughter_id")
@@ -94,5 +98,27 @@ public class Daughter {
 
     public int getAppearanceStage() {
         return (currentGameYear - 1) / YEARS_PER_APPEARANCE_STAGE + 1;
+    }
+
+    // 스탯 증감량을 반영하고 호감도 0~100, 스트레스 0~200의 허용 범위를 유지한다. (ACT-API-009)
+    public void changeStats(int affectionDelta, int stressDelta) {
+        this.affection = (short) Math.clamp(
+                (long) this.affection + affectionDelta,
+                MIN_STAT, MAX_AFFECTION);
+
+        this.stress = (short) Math.clamp(
+                (long) this.stress + stressDelta,
+                MIN_STAT, MAX_STRESS);
+    }
+
+    // 디버그 수치 주입에 사용하며 지정한 최종값이 허용 범위를 벗어나면 변경을 거부한다. (DBG-API-002)
+    public void setStats(int affection, int stress) {
+        if (affection < MIN_STAT || affection > MAX_AFFECTION
+                || stress < MIN_STAT || stress > MAX_STRESS) {
+            throw new IllegalArgumentException("스탯 범위를 확인해 주세요.");
+        }
+
+        this.affection = (short) affection;
+        this.stress = (short) stress;
     }
 }
