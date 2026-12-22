@@ -1,0 +1,135 @@
+{
+  "totalRounds": 10,
+  "rounds": [
+    {
+      "roundId": "fallback-bell-round-1",
+      "roundNo": 1,
+      "questionCard": {
+        "cardId": "fallback-bell-card-1-q",
+        "text": "트랜잭션 연산이 전부 반영되거나 전부 취소되어야 하는 성질은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-1-a",
+        "text": "원자성(Atomicity)"
+      },
+      "matched": true
+    },
+    {
+      "roundId": "fallback-bell-round-2",
+      "roundNo": 2,
+      "questionCard": {
+        "cardId": "fallback-bell-card-2-q",
+        "text": "테이블 검색 속도를 높이기 위해 별도로 유지하는 자료 구조는?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-2-a",
+        "text": "교착 상태(Deadlock)"
+      },
+      "matched": false
+    },
+    {
+      "roundId": "fallback-bell-round-3",
+      "roundNo": 3,
+      "questionCard": {
+        "cardId": "fallback-bell-card-3-q",
+        "text": "데이터 중복을 줄이고 이상 현상을 막기 위해 테이블을 분해하는 과정은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-3-a",
+        "text": "정규화(Normalization)"
+      },
+      "matched": true
+    },
+    {
+      "roundId": "fallback-bell-round-4",
+      "roundNo": 4,
+      "questionCard": {
+        "cardId": "fallback-bell-card-4-q",
+        "text": "다른 테이블의 기본 키를 참조해 참조 무결성을 유지하는 제약은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-4-a",
+        "text": "영속성(Durability)"
+      },
+      "matched": false
+    },
+    {
+      "roundId": "fallback-bell-round-5",
+      "roundNo": 5,
+      "questionCard": {
+        "cardId": "fallback-bell-card-5-q",
+        "text": "둘 이상의 트랜잭션이 서로의 잠금을 기다리며 멈춘 상태는?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-5-a",
+        "text": "교착 상태(Deadlock)"
+      },
+      "matched": true
+    },
+    {
+      "roundId": "fallback-bell-round-6",
+      "roundNo": 6,
+      "questionCard": {
+        "cardId": "fallback-bell-card-6-q",
+        "text": "동시에 실행되는 트랜잭션 사이의 간섭 허용 범위를 정하는 기준은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-6-a",
+        "text": "조인(Join)"
+      },
+      "matched": false
+    },
+    {
+      "roundId": "fallback-bell-round-7",
+      "roundNo": 7,
+      "questionCard": {
+        "cardId": "fallback-bell-card-7-q",
+        "text": "성공적으로 완료된 트랜잭션 결과가 장애 이후에도 유지되는 성질은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-7-a",
+        "text": "영속성(Durability)"
+      },
+      "matched": true
+    },
+    {
+      "roundId": "fallback-bell-round-8",
+      "roundNo": 8,
+      "questionCard": {
+        "cardId": "fallback-bell-card-8-q",
+        "text": "둘 이상의 테이블 행을 관련 컬럼 기준으로 결합해 조회하는 연산은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-8-a",
+        "text": "원자성(Atomicity)"
+      },
+      "matched": false
+    },
+    {
+      "roundId": "fallback-bell-round-9",
+      "roundNo": 9,
+      "questionCard": {
+        "cardId": "fallback-bell-card-9-q",
+        "text": "데이터베이스 상태를 바꾸는 작업의 논리적 단위는?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-9-a",
+        "text": "트랜잭션(Transaction)"
+      },
+      "matched": true
+    },
+    {
+      "roundId": "fallback-bell-round-10",
+      "roundNo": 10,
+      "questionCard": {
+        "cardId": "fallback-bell-card-10-q",
+        "text": "트랜잭션 실행 전후로 데이터베이스가 무결성 규칙을 유지하는 성질은?"
+      },
+      "answerCard": {
+        "cardId": "fallback-bell-card-10-a",
+        "text": "인덱스(Index)"
+      },
+      "matched": false
+    }
+  ]
+}
