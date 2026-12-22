@@ -108,6 +108,12 @@ public class Festival {
                 .build();
     }
 
+    public Festival complete() {
+        return toBuilder()
+                .festivalState(FestivalState.COMPLETED)
+                .build();
+    }
+
     public Festival withFestivalId(Long assignedFestivalId) {
         return toBuilder()
                 .festivalId(assignedFestivalId)
