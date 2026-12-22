@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -32,14 +34,15 @@ public class AuthLoginService {
 
     @Transactional(noRollbackFor = LoginRejectedException.class)
     public LoginResponse login(LoginRequest request) {
-        MemberAuth auth = memberAuthRepository.findForLogin(request.email(), LoginProvider.EMAIL)
-                .orElse(null);
-        if (auth == null) {
-            // 미등록 이메일도 비밀번호 해시 검증을 거쳐 동일한 인증 실패로 처리한다. (AUTH-API-003)
+        String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
+        List<MemberAuth> matchingAccounts = memberAuthRepository.findForLogin(normalizedEmail, LoginProvider.EMAIL);
+        if (matchingAccounts.size() != 1) {
+            // 미등록 이메일 또는 기존 대소문자 중복 계정은 회원을 특정할 수 없으므로 인증 실패로 처리한다.
             passwordEncoder.matches(request.password(), dummyPasswordHash);
             throw new LoginRejectedException(ErrorCode.INVALID_CREDENTIALS);
         }
 
+        MemberAuth auth = matchingAccounts.getFirst();
         Instant now = clock.instant();
         if (auth.isLockedAt(now)) {
             throw new LoginRejectedException(ErrorCode.LOGIN_TEMPORARILY_LOCKED);

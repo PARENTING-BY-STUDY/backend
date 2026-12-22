@@ -184,6 +184,66 @@ class AuthSignupIntegrationTest {
         assertThat(memberCount()).isEqualTo(count);
     }
 
+    @Test
+    void storesLowercaseEmailAndRejectsCaseOnlyDuplicate() throws Exception {
+        Map<String, Object> first = validRequest();
+        String email = first.get("email").toString();
+        first.put("email", email.toUpperCase(java.util.Locale.ROOT));
+
+        submit(first).andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tbl_member WHERE email = ?",
+                Integer.class, email)).isEqualTo(1);
+
+        Map<String, Object> duplicate = validRequest();
+        duplicate.put("email", email);
+        submit(duplicate).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("EMAIL_ALREADY_EXISTS"));
+    }
+
+    @Test
+    void rejectsDuplicateOfPreviouslyStoredMixedCaseEmail() throws Exception {
+        Map<String, Object> existing = validRequest();
+        String email = existing.get("email").toString();
+        submit(existing).andExpect(status().isCreated());
+        jdbc.update("UPDATE tbl_member SET email = ? WHERE email = ?",
+                email.toUpperCase(java.util.Locale.ROOT), email);
+
+        Map<String, Object> duplicate = validRequest();
+        duplicate.put("email", email);
+        submit(duplicate).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("EMAIL_ALREADY_EXISTS"));
+    }
+
+    @Test
+    void concurrentSignupsWithDifferentEmailCaseCreateOnlyOneMember() throws Exception {
+        Map<String, Object> first = validRequest();
+        Map<String, Object> second = validRequest();
+        String email = first.get("email").toString();
+        second.put("email", email.toUpperCase(java.util.Locale.ROOT));
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var firstResponse = executor.submit(() -> {
+                start.await();
+                return submit(first).andReturn().getResponse();
+            });
+            var secondResponse = executor.submit(() -> {
+                start.await();
+                return submit(second).andReturn().getResponse();
+            });
+            start.countDown();
+
+            var a = firstResponse.get(30, TimeUnit.SECONDS);
+            var b = secondResponse.get(30, TimeUnit.SECONDS);
+            assertThat(new int[]{a.getStatus(), b.getStatus()}).containsExactlyInAnyOrder(201, 409);
+            var conflict = a.getStatus() == 409 ? a : b;
+            assertThat(mapper.readTree(conflict.getContentAsString()).get("businessCode").stringValue())
+                    .isEqualTo("EMAIL_ALREADY_EXISTS");
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tbl_member WHERE lower(email) = ?",
+                Integer.class, email)).isEqualTo(1);
+    }
+
     @ParameterizedTest
     @MethodSource("duplicateFields")
     void concurrentSignupsCreateOnlyOneMember(String field, String errorCode) throws Exception {

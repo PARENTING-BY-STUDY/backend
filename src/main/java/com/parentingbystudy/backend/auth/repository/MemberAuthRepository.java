@@ -8,15 +8,15 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.Optional;
+import java.util.List;
 
 public interface MemberAuthRepository extends JpaRepository<MemberAuth, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT auth FROM MemberAuth auth
-            WHERE auth.memberId = (SELECT member.memberId FROM Member member WHERE member.email = :email)
+            WHERE auth.memberId IN (SELECT member.memberId FROM Member member WHERE LOWER(member.email) = :email)
             AND auth.loginProvider = :provider
             """)
-    Optional<MemberAuth> findForLogin(@Param("email") String email, @Param("provider") LoginProvider provider);
+    List<MemberAuth> findForLogin(@Param("email") String email, @Param("provider") LoginProvider provider);
 }

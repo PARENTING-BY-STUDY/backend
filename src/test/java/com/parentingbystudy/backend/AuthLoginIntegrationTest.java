@@ -112,6 +112,49 @@ class AuthLoginIntegrationTest {
     }
 
     @Test
+    void loginAcceptsEmailWithDifferentLetterCase() throws Exception {
+        login(email.toUpperCase(java.util.Locale.ROOT), PASSWORD).andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isString());
+        assertThat(activeSessions()).isEqualTo(1);
+        assertThat(lastLogin()).isEqualTo(START);
+    }
+
+    @Test
+    void previouslyStoredMixedCaseEmailCanStillLogin() throws Exception {
+        jdbc.update("UPDATE tbl_member SET email = ? WHERE member_id = ?",
+                email.toUpperCase(java.util.Locale.ROOT), memberId);
+
+        successfulLogin();
+        assertThat(activeSessions()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsAmbiguousPreviouslyStoredCaseCollision() throws Exception {
+        long duplicateId = jdbc.queryForObject("""
+                INSERT INTO tbl_member (email, nickname, joined_at, terms_agreed_at, privacy_agreed_at,
+                                        free_hint_next_reset_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING member_id
+                """, Long.class, email.toUpperCase(java.util.Locale.ROOT),
+                "중복" + UUID.randomUUID().toString().substring(0, 8),
+                START.atOffset(ZoneOffset.UTC), START.atOffset(ZoneOffset.UTC),
+                START.atOffset(ZoneOffset.UTC), START.plus(Duration.ofHours(24)).atOffset(ZoneOffset.UTC));
+        jdbc.update("""
+                INSERT INTO tbl_member_auth (member_id, password_hash, login_provider)
+                SELECT ?, password_hash, login_provider FROM tbl_member_auth WHERE member_id = ?
+                """, duplicateId, memberId);
+
+        login(email, PASSWORD).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_CREDENTIALS"));
+        login(email.toUpperCase(java.util.Locale.ROOT), PASSWORD).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_CREDENTIALS"));
+        assertThat(activeSessions()).isZero();
+        assertThat(failureCount()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tbl_session WHERE member_id = ?",
+                Integer.class, duplicateId)).isZero();
+    }
+
+    @Test
     void loginReplacesOnlyThePreviousSessionAndResetsFailures() throws Exception {
         String previous = successfulLogin();
         clock.advance(Duration.ofMinutes(2));
@@ -163,7 +206,8 @@ class AuthLoginIntegrationTest {
     @Test
     void fifthFailureLocksForThirtySecondsUntilExactBoundary() throws Exception {
         for (int attempt = 1; attempt < 5; attempt++) {
-            login(email, WRONG_PASSWORD).andExpect(status().isUnauthorized())
+            String submittedEmail = attempt % 2 == 0 ? email.toUpperCase(java.util.Locale.ROOT) : email;
+            login(submittedEmail, WRONG_PASSWORD).andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.businessCode").value("INVALID_CREDENTIALS"));
             assertThat(failureCount()).isEqualTo(attempt);
         }
@@ -174,7 +218,7 @@ class AuthLoginIntegrationTest {
         assertThat(lockedUntil()).isEqualTo(START.plusSeconds(30));
 
         clock.advance(Duration.ofSeconds(29));
-        login(email, PASSWORD).andExpect(status().isTooManyRequests());
+        login(email.toUpperCase(java.util.Locale.ROOT), PASSWORD).andExpect(status().isTooManyRequests());
         login(email, WRONG_PASSWORD).andExpect(status().isTooManyRequests());
         assertThat(failureCount()).isEqualTo(5);
         assertThat(lockedUntil()).isEqualTo(START.plusSeconds(30));
