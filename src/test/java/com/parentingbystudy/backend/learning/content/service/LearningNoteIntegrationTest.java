@@ -132,6 +132,28 @@ class LearningNoteIntegrationTest {
     }
 
     @Test
+    void unpreparedPreviousChapterCannotDisappearFromNote() {
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501),(601,503)");
+        db.update("UPDATE tbl_subtopic SET note_prepared_at=NULL WHERE subtopic_id=503");
+        assertError(ErrorCode.DOCUMENT_PROCESSING, 201, 401);
+    }
+
+    @Test
+    void emptyChapterBlocksReadingOnlyAfterUnlock() {
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501)");
+        db.update("DELETE FROM tbl_note_block WHERE subtopic_id=503");
+
+        // 미공개 장은 비어 있어도 현재 회원의 노트 열람에 영향을 주지 않는다.
+        assertEquals("501", notes.read(101, 201, 401).currentChapterId());
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,503)");
+        assertError(ErrorCode.DOCUMENT_PROCESSING, 201, 401);
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=503 WHERE progress_id=601");
+        assertError(ErrorCode.DOCUMENT_PROCESSING, 201, 401);
+    }
+
+    @Test
     void readsAllNineBlockTypesWithoutReturningPrivatePayloadFields() {
         var types = List.of("QA", "CONCEPT_MAP", "COMPARISON_TABLE", "TIMELINE", "FORMULA_EXAMPLE",
                 "EXCERPT_EXPLANATION", "CODE_OUTPUT", "COMMON_CONFUSION", "SUMMARY");
