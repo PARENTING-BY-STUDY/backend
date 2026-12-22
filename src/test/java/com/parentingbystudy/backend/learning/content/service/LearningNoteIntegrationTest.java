@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.learning.content.service;
 
+import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
@@ -12,6 +13,7 @@ import com.parentingbystudy.backend.learning.content.repository.LearningNoteRepo
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
 import com.parentingbystudy.backend.learning.progress.service.EntryIdempotency;
 import com.parentingbystudy.backend.learning.progress.service.SubtopicEntryService;
+import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +31,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -64,6 +67,12 @@ class LearningNoteIntegrationTest {
             return Clock.systemUTC();
         }
     }
+
+    // 노트 조회는 일반 진입만 사용하므로 학습 재개에 필요한 의존성은 모의 객체로 대신한다.
+    @MockitoBean
+    private DaughterService daughterService;
+    @MockitoBean
+    private MonthPlanRepository monthPlans;
 
     private final JdbcTemplate db;
     private final LearningNoteService notes;
