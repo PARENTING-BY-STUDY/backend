@@ -38,7 +38,12 @@
             "sentence": "영속성은 성공적으로 커밋된 트랜잭션 결과가 시스템 장애 이후에도 보존되는 성질이다."
           }
         }
-      ]
+      ],
+      "answer": {
+        "sentenceId": "fallback-s-2",
+        "evidenceId": "fallback-ev-1",
+        "explanation": "격리 수준이 낮아지면 동시성은 높아지지만 Dirty Read나 Non-Repeatable Read 같은 이상 현상이 발생할 수 있으므로 어떤 이상 현상도 발생하지 않는다는 문장이 틀립니다."
+      }
     },
     {
       "problemId": "fallback-problem-2",
@@ -68,7 +73,12 @@
             "sentence": "B-Tree 인덱스는 범위 검색과 정렬 연산에 유리하다."
           }
         }
-      ]
+      ],
+      "answer": {
+        "sentenceId": "fallback-s-5",
+        "evidenceId": "fallback-ev-4",
+        "explanation": "인덱스가 많아지면 데이터 삽입·수정·삭제 시 인덱스도 함께 갱신해야 하므로 쓰기 성능이 저하될 수 있어 항상 향상된다는 문장이 틀립니다."
+      }
     },
     {
       "problemId": "fallback-problem-3",
@@ -98,7 +108,12 @@
             "sentence": "제2정규형은 부분 함수 종속을 제거한 상태다."
           }
         }
-      ]
+      ],
+      "answer": {
+        "sentenceId": "fallback-s-9",
+        "evidenceId": "fallback-ev-6",
+        "explanation": "과도한 정규화로 테이블이 잘게 분해되면 조회 시 조인이 늘어나 읽기 성능이 떨어질 수 있으므로 모든 조회가 빨라진다는 문장이 틀립니다."
+      }
     }
   ]
 }

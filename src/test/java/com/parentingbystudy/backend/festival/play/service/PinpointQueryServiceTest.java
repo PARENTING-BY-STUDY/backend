@@ -130,15 +130,13 @@ class PinpointQueryServiceTest {
                                 2001L,
                                 "50",
                                 "생물1.pdf",
-                                "p.3 · 12줄",
-                                "단, 조건 B에서는 적용하지 않는다."
+                                "p.3 · 12줄"
                         ),
                         2002L, new FestivalPartEvidenceSnapshot(
                                 2002L,
                                 "50",
                                 "생물1.pdf",
-                                "p.2 · 4줄",
-                                ""
+                                "p.2 · 4줄"
                         )
                 ));
 
@@ -200,8 +198,7 @@ class PinpointQueryServiceTest {
                                 2003L,
                                 "51",
                                 "알고리즘.pdf",
-                                "p.7 · 3줄",
-                                "2번 문제 원문 문장"
+                                "p.7 · 3줄"
                         )
                 ));
 
@@ -209,6 +206,7 @@ class PinpointQueryServiceTest {
 
         assertThat(response.problemId()).isEqualTo("502");
         assertThat(response.sentences().getFirst().text()).isEqualTo("2번 문제 문장 1");
+        assertThat(response.evidences().getFirst().source().sentence()).isEqualTo("2번 문제 반박 근거");
     }
 
     @Test

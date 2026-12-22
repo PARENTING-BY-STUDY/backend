@@ -48,7 +48,21 @@ public class ClasspathPinpointFallbackContentProvider implements PinpointFallbac
                         || problem.sentences() == null
                         || problem.sentences().size() != 3
                         || problem.evidences() == null
-                        || problem.evidences().isEmpty()) {
+                        || problem.evidences().isEmpty()
+                        || problem.answer() == null
+                        || problem.answer().sentenceId() == null
+                        || problem.answer().sentenceId().isBlank()
+                        || problem.answer().evidenceId() == null
+                        || problem.answer().evidenceId().isBlank()
+                        || problem.answer().explanation() == null
+                        || problem.answer().explanation().isBlank()) {
+                    throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+                }
+                boolean validAnswerSentence = problem.sentences().stream()
+                        .anyMatch(sentence -> problem.answer().sentenceId().equals(sentence.sentenceId()));
+                boolean validAnswerEvidence = problem.evidences().stream()
+                        .anyMatch(evidence -> problem.answer().evidenceId().equals(evidence.evidenceId()));
+                if (!validAnswerSentence || !validAnswerEvidence) {
                     throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
                 }
             }
