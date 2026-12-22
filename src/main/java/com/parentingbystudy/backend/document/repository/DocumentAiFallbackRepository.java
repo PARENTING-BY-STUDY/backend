@@ -38,6 +38,62 @@ public interface DocumentAiFallbackRepository extends Repository<SourceProcessin
             """, nativeQuery = true)
     long countStageAttempts(long sourceId, String stage);
 
+    // DOC-009 S3-1, ERD 21·24·32. 근거가 여러 개여도 같은 문항은 한 번만 센다.
+    // 카드와 문항을 분리 집계해 조인으로 개수가 늘어나지 않도록 한다.
+    @Query(value = """
+            SELECT s.subtopic_id AS "subtopicId",
+                   s.note_prepared_at IS NOT NULL AND n.valid AS "noteReady",
+                   c.cards, q.ox, q.choices, q.written
+            FROM tbl_subtopic s
+            CROSS JOIN LATERAL (
+                SELECT count(*) > 0 AND bool_and(
+                    jsonb_typeof(b.render_payload -> 'content') = 'string'
+                    AND coalesce(b.render_payload ->> 'content', '') ~ '[^[:space:]]'
+                    AND EXISTS (
+                        SELECT 1 FROM tbl_note_block_evidence e
+                        WHERE e.block_id = b.block_id AND e.evidence_excerpt ~ '[^[:space:]]'
+                    )
+                ) AS valid
+                FROM tbl_note_block b WHERE b.subtopic_id = s.subtopic_id
+            ) n
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS cards FROM tbl_flashcard f WHERE f.subtopic_id = s.subtopic_id
+            ) c
+            CROSS JOIN LATERAL (
+                SELECT count(*) FILTER (WHERE question_kind = 'TIMED_OX') AS ox,
+                       count(*) FILTER (WHERE question_kind = 'MULTIPLE_CHOICE') AS choices,
+                       count(*) FILTER (WHERE question_kind = 'WRITTEN_ANSWER') AS written
+                FROM tbl_question t
+                WHERE t.subtopic_id = s.subtopic_id AND t.base_question_id IS NULL
+                  AND EXISTS (SELECT 1 FROM tbl_question_evidence e WHERE e.question_id = t.question_id)
+                  AND (t.question_kind <> 'MULTIPLE_CHOICE' OR (
+                      SELECT count(*) = 4 AND count(*) FILTER (WHERE o.is_correct) = 1
+                      FROM tbl_question_option o WHERE o.question_id = t.question_id
+                  ))
+            ) q
+            WHERE s.source_id = :sourceId
+            ORDER BY s.sort_no
+            """, nativeQuery = true)
+    List<SubtopicContent> findSubtopicContent(long sourceId);
+
+    interface SubtopicContent {
+        long getSubtopicId();
+        boolean isNoteReady();
+        long getCards();
+        long getOx();
+        long getChoices();
+        long getWritten();
+    }
+
+    // AI 처리 성공과 자료 공개 가능 여부는 다르다. 검증 실패도 해당 시도에 남겨 상태 조회에 사용한다.
+    @Modifying
+    @Query(value = """
+            UPDATE tbl_source_processing_attempt
+            SET status_code = 'FAILED', failure_code = :code, failure_reason = :reason
+            WHERE source_attempt_id = :attemptId
+            """, nativeQuery = true)
+    void recordValidationFailure(long attemptId, String code, String reason);
+
     // AI 서버가 기록한 검증 결과와 실패 사유는 보존하고 반영 시각만 갱신한다.
     @Modifying
     @Query(value = """
