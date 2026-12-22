@@ -1,0 +1,290 @@
+package com.parentingbystudy.backend.document.service;
+
+import com.parentingbystudy.backend.document.entity.FileFormat;
+import com.parentingbystudy.backend.document.entity.Source;
+import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
+import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
+import com.parentingbystudy.backend.document.repository.SourceRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static com.parentingbystudy.backend.document.entity.SourceProcessingStatus.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest(properties = "app.jwt.secret=document-fallback-integration-test-32bytes")
+class DocumentAiFallbackIntegrationTest {
+
+    // 공통 TestcontainersConfiguration은 상위 패키지 전용이므로 같은 이미지로 테스트 DB를 격리한다.
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Config {
+        @Bean
+        @ServiceConnection
+        PostgreSQLContainer postgres() {
+            return new PostgreSQLContainer(DockerImageName.parse("pgvector/pgvector:pg17")
+                    .asCompatibleSubstituteFor("postgres"));
+        }
+    }
+
+    @Autowired
+    DocumentAiFallbackService service;
+    @Autowired
+    SourceRepository sources;
+    @Autowired
+    SourceProcessingAttemptRepository attempts;
+    @Autowired
+    JdbcTemplate jdbc;
+
+    private Source source;
+    private long indexingId;
+
+    @BeforeEach
+    void upload() {
+        String hash = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        source = sources.save(new Source(hash, FileFormat.PDF, 100, 1, "test.pdf"));
+        Instant now = Instant.now();
+        attempts.save(SourceProcessingAttempt.completedTextExtraction(source, 1, now, now, now));
+        indexingId = attempts.save(SourceProcessingAttempt.pendingIndexing(source, 1, now)).getSourceAttemptId();
+    }
+
+    @Test
+    void retriesOnlyFailedStageThreeTimesAndKeepsLastFailure() {
+        assertTrue(service.applyResult(indexingId).isEmpty());
+        for (int number = 1; number <= 4; number++) {
+            SourceProcessingAttempt attempt = latest();
+            assertEquals("INDEXING", attempt.getStageCode().name());
+            assertEquals(number, attempt.getAttemptNo());
+            assertEquals(PENDING, attempt.getStatusCode());
+            long id = attempt.getSourceAttemptId();
+            finish(id, "FAILED");
+            assertEquals(Optional.of(number == 4 ? FAILED : PENDING), service.applyResult(id));
+            assertTrue(service.applyResult(id).isEmpty());
+        }
+        assertEquals(FAILED, latest().getStatusCode());
+        assertEquals("실패 사유", latest().getFailureReason());
+        assertNotNull(latest().getAppliedAt());
+        assertEquals(5, countAttempts());
+    }
+
+    @Test
+    void manualRetriesDoNotRenewAutomaticRetries() {
+        for (int i = 0; i < 4; i++) {
+            long id = latest().getSourceAttemptId();
+            finish(id, "FAILED");
+            service.applyResult(id);
+        }
+        // DOC-API-003이 수동 요청마다 새 대기 행을 한 건씩 등록하는 상황을 재현한다.
+        for (int number = 5; number <= 6; number++) {
+            var manual = attempts.save(SourceProcessingAttempt.pendingIndexing(source, number, Instant.now()));
+            finish(manual.getSourceAttemptId(), "FAILED");
+            assertEquals(Optional.of(FAILED), service.applyResult(manual.getSourceAttemptId()));
+            assertEquals(number + 1, countAttempts());
+        }
+    }
+
+    @Test
+    void resumesAfterRetryAndCompletesWithoutRegeneratingQuestions() {
+        addCards(addTopic(1), 3);
+        finish(indexingId, "FAILED");
+        service.applyResult(indexingId);
+        for (String stage : new String[]{"INDEXING", "CONCEPT_EXTRACTION", "CURRICULUM", "CONTENT_GENERATION"}) {
+            SourceProcessingAttempt attempt = latest();
+            assertEquals(stage, attempt.getStageCode().name());
+            finish(attempt.getSourceAttemptId(), "COMPLETED");
+            assertEquals(Optional.of(stage.equals("CONTENT_GENERATION") ? COMPLETED : PENDING),
+                    service.applyResult(attempt.getSourceAttemptId()));
+        }
+        assertTrue(service.applyResult(latest().getSourceAttemptId()).isEmpty());
+        assertEquals(6, countAttempts());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TIMED_OX", "MULTIPLE_CHOICE", "WRITTEN_ANSWER"})
+    void oneActivityAtMinimumIsEnough(String kind) {
+        var topic = addTopic(1);
+        addQuestions(topic, kind, kind.equals("WRITTEN_ANSWER") ? 1 : 3);
+        assertEquals(Optional.of(COMPLETED), service.applyResult(startGeneration()));
+    }
+
+    @Test
+    void eachTopicMustQualifyIndependentlyAndRetryCanRecover() {
+        addCards(addTopic(1), 3);
+        var second = addTopic(2);
+        addCards(second, 2);
+        addQuestions(second, "TIMED_OX", 2);
+        addQuestions(second, "MULTIPLE_CHOICE", 1);
+        // 동일 문항에 근거가 추가돼도 편성 가능한 문항 수는 늘어나지 않는다.
+        long locator = addLocator();
+        jdbc.update("""
+                INSERT INTO tbl_question_evidence(question_id, locator_id)
+                SELECT question_id, ? FROM tbl_question WHERE subtopic_id = ?
+                """, locator, second.id());
+        long id = startGeneration();
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        var failed = attempts.findById(id).orElseThrow();
+        assertEquals(FAILED, failed.getStatusCode());
+        assertEquals("AI_INPUT_UNPROCESSABLE", failed.getFailureCode());
+        assertTrue(failed.getFailureReason().contains("활동"));
+        assertTrue(service.applyResult(id).isEmpty());
+        assertEquals(2, latest().getAttemptNo());
+        addQuestions(second, "TIMED_OX", 1);
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+    }
+
+    @Test
+    void missingTopicsExhaustRetriesWithoutPublishing() {
+        long id = startGeneration();
+        for (int i = 1; i <= 4; i++) {
+            assertEquals(Optional.of(i == 4 ? FAILED : PENDING), service.applyResult(id));
+            assertEquals(FAILED, attempts.findById(id).orElseThrow().getStatusCode());
+            if (i < 4) {
+                id = latest().getSourceAttemptId();
+                finish(id, "COMPLETED");
+            }
+        }
+        assertEquals(FAILED, latest().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"미준비", "빈 장", "근거 누락", "본문 누락"})
+    void invalidNoteCannotPassEvenWithThreeCards(String issue) {
+        var topic = addTopic(1);
+        addCards(topic, 3);
+        switch (issue) {
+            case "미준비" -> jdbc.update("UPDATE tbl_subtopic SET note_prepared_at=NULL WHERE subtopic_id=?", topic.id());
+            case "빈 장" -> jdbc.update("DELETE FROM tbl_note_block WHERE block_id=?", topic.block());
+            case "근거 누락" -> jdbc.update("DELETE FROM tbl_note_block_evidence WHERE block_id=?", topic.block());
+            case "본문 누락" -> jdbc.update("UPDATE tbl_note_block SET render_payload='{}' WHERE block_id=?", topic.block());
+        }
+        long id = startGeneration();
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertTrue(attempts.findById(id).orElseThrow().getFailureReason().contains("노트"));
+    }
+
+    private long startGeneration() {
+        for (int i = 0; i < 3; i++) {
+            long id = latest().getSourceAttemptId();
+            finish(id, "COMPLETED");
+            assertEquals(Optional.of(PENDING), service.applyResult(id));
+        }
+        var generation = latest();
+        assertEquals("CONTENT_GENERATION", generation.getStageCode().name());
+        finish(generation.getSourceAttemptId(), "COMPLETED");
+        return generation.getSourceAttemptId();
+    }
+
+    private record Topic(long id, long block, long locator) {
+    }
+
+    private long addLocator() {
+        return jdbc.queryForObject("INSERT INTO tbl_source_locator(source_id,page_no) VALUES (?,1) RETURNING locator_id",
+                Long.class, source.getSourceId());
+    }
+
+    private Topic addTopic(int order) {
+        long id = jdbc.queryForObject("""
+                INSERT INTO tbl_subtopic(source_id,subtopic_title,sort_no,note_prepared_at)
+                VALUES (?,'과학',?,now()) RETURNING subtopic_id
+                """, Long.class, source.getSourceId(), order);
+        jdbc.update("INSERT INTO tbl_subtopic_concept(subtopic_id,concept_key) VALUES (?,'빛')", id);
+        long block = jdbc.queryForObject("""
+                INSERT INTO tbl_note_block(subtopic_id,block_no,block_type,render_payload)
+                VALUES (?,1,'SUMMARY','{"content":"빛의 성질"}') RETURNING block_id
+                """, Long.class, id);
+        long locator = addLocator();
+        jdbc.update("INSERT INTO tbl_note_block_evidence(block_id,locator_id,evidence_excerpt) VALUES (?,?,'빛')",
+                block, locator);
+        return new Topic(id, block, locator);
+    }
+
+    private void addCards(Topic topic, int count) {
+        jdbc.update("""
+                INSERT INTO tbl_flashcard(subtopic_id,term,meaning,locator_id)
+                SELECT ?, '용어' || i, '뜻' || i, ? FROM generate_series(1, ?) i
+                """, topic.id(), topic.locator(), count);
+    }
+
+    private void addQuestions(Topic topic, String kind, int count) {
+        boolean written = kind.equals("WRITTEN_ANSWER");
+        for (int i = 0; i < count; i++) {
+            long question = jdbc.queryForObject("""
+                    INSERT INTO tbl_question(subtopic_id,concept_keys,question_kind,prompt,hint_block_id,
+                                             truth_answer,subjective_kind,model_answer,grading_criteria,keywords)
+                    VALUES (?,ARRAY['빛'],?,?,?, ?,?,?,?,CASE WHEN ? THEN ARRAY['빛'] END) RETURNING question_id
+                    """, Long.class, topic.id(), kind, "문제 " + UUID.randomUUID(), topic.block(),
+                    kind.equals("TIMED_OX") ? true : null, written ? "DEFINITION" : null,
+                    written ? "빛" : null, written ? "정의 설명" : null, written);
+            jdbc.update("INSERT INTO tbl_question_evidence(question_id,locator_id) VALUES (?,?)", question, topic.locator());
+            if (kind.equals("MULTIPLE_CHOICE")) {
+                jdbc.update("""
+                        INSERT INTO tbl_question_option(question_id,option_no,option_text,is_correct)
+                        SELECT ?, i, '보기' || i, i=1 FROM generate_series(1,4) i
+                        """, question);
+            }
+        }
+    }
+
+    @Test
+    void ignoresLateFailureWhenNewerAttemptExists() {
+        finish(indexingId, "FAILED");
+        attempts.save(SourceProcessingAttempt.pendingIndexing(source, 2, Instant.now()));
+        assertTrue(service.applyResult(indexingId).isEmpty());
+        assertNull(attempts.findById(indexingId).orElseThrow().getAppliedAt());
+        assertEquals(3, countAttempts());
+    }
+
+    @Test
+    void callbackAndBatchScheduleOnlyOneRetry() throws Exception {
+        finish(indexingId, "FAILED");
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> apply = () -> {
+                start.await();
+                return service.applyResult(indexingId).isPresent();
+            };
+            var callback = executor.submit(apply);
+            var batch = executor.submit(apply);
+            start.countDown();
+            assertNotEquals(callback.get(10, TimeUnit.SECONDS), batch.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(3, countAttempts());
+    }
+
+    // AI 서버가 콜백 전 같은 시도 행에 결과를 먼저 저장하는 상황을 재현한다.
+    private void finish(long id, String status) {
+        jdbc.update("""
+                UPDATE tbl_source_processing_attempt SET status_code = ?, finished_at = clock_timestamp(),
+                    failure_reason = ? WHERE source_attempt_id = ?
+                """, status, status.equals("FAILED") ? "실패 사유" : null, id);
+    }
+
+    private SourceProcessingAttempt latest() {
+        Long id = jdbc.queryForObject("""
+                SELECT max(source_attempt_id) FROM tbl_source_processing_attempt WHERE source_id = ?
+                """, Long.class, source.getSourceId());
+        return attempts.findById(id).orElseThrow();
+    }
+
+    private int countAttempts() {
+        return jdbc.queryForObject("SELECT count(*) FROM tbl_source_processing_attempt WHERE source_id = ?",
+                Integer.class, source.getSourceId());
+    }
+}

@@ -37,6 +37,9 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-flyway'      // 테이블 생성·변경 SQL 자동 실행
     implementation 'org.flywaydb:flyway-database-postgresql'                  // Flyway의 PostgreSQL 지원
 
+    // 파일 처리
+    implementation 'org.apache.pdfbox:pdfbox:3.0.8'                           // PDF 쪽수·암호·텍스트 유무 확인
+
     // 개발 편의
     compileOnly 'org.projectlombok:lombok'                                    // getter·생성자 자동 생성
     annotationProcessor 'org.projectlombok:lombok'
