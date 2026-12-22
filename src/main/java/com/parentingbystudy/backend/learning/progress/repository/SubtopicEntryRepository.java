@@ -24,12 +24,14 @@ public class SubtopicEntryRepository {
 
     // 같은 원본을 여러 회원이 사용할 수 있어 소주제 번호만으로 진도를 찾으면 안 된다.
     // DOC-API-013에서 만들어 둔 회원별 진도 행을 잠가 동시에 들어온 요청을 순서대로 처리한다.
+    // 주관식 추가 출제는 자료 생성과 단계 코드를 공유하지만 별도 요청이므로 자료 처리 중으로 보지 않는다.
     public Optional<Target> lockTarget(long memberId, long subtopicId) {
         var rows = entityManager.createNativeQuery("""
                 SELECT p.progress_id,
                        s.note_prepared_at IS NOT NULL AND NOT EXISTS (
                            SELECT 1 FROM tbl_source_processing_attempt a
                            WHERE a.source_id = s.source_id AND a.status_code IN ('PENDING', 'PROCESSING')
+                             AND (erd_metadata(a.validation_result)->>'purpose') IS DISTINCT FROM 'EXTRA_QUESTION'
                        ) AS prepared,
                        p.current_subtopic_id, p.completed_at IS NOT NULL,
                        NOT EXISTS (SELECT 1 FROM tbl_subtopic earlier
