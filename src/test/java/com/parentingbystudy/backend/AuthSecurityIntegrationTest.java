@@ -30,7 +30,6 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
@@ -317,7 +316,8 @@ class AuthSecurityIntegrationTest {
         String admin = sessions.issue(1L);
         String user = sessions.issue(2L);
         String key = UUID.randomUUID().toString();
-        mvc.perform(bearer(put("/v1/debug/games/11/stats"), admin).header("Idempotency-Key", key))
+        mvc.perform(bearer(put("/v1/debug/games/11/stats"), admin).header("Idempotency-Key", key)
+                        .contentType("application/json").content("{\"stress\":50}"))
                 .andExpect(status().isOk());
         mvc.perform(bearer(put("/v1/debug/games/22/stats"), admin).header("Idempotency-Key", key))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.businessCode").value("GAME_ACCESS_DENIED"));
@@ -532,12 +532,8 @@ class AuthSecurityIntegrationTest {
         void service() {
         }
 
-        @GetMapping({"/v1/games/{gameId}", "/v1/documents/{documentId}"})
+        @GetMapping("/v1/games/{gameId}")
         void resource() {
-        }
-
-        @PutMapping("/v1/debug/games/{gameId}/stats")
-        void debug() {
         }
 
         @PostMapping("/v1/games/{gameId}/test-action")

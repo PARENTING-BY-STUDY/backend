@@ -316,8 +316,8 @@ class SpeedBellQueryIntegrationTest {
 
     private Long insertSubtopic(String hash) {
         Long sourceId = jdbcClient.sql("""
-                        INSERT INTO tbl_source (content_hash, file_format, size_bytes)
-                        VALUES (:hash, 'PDF', 1024)
+                        INSERT INTO tbl_source (content_hash, file_format, size_bytes, pdf_page_count)
+                        VALUES (:hash, 'PDF', 1024, 1)
                         RETURNING source_id
                         """)
                 .param("hash", hash)

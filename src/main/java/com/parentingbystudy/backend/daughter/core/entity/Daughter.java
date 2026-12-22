@@ -23,6 +23,7 @@ public class Daughter {
     public static final int MIN_STAT = 0;
     public static final int MAX_AFFECTION = 100;
     public static final int MAX_STRESS = 200;
+    public static final int MAX_GROWTH_STAT = 200;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -120,5 +121,26 @@ public class Daughter {
 
         this.affection = (short) affection;
         this.stress = (short) stress;
+    }
+
+    public void setGrowthStats(Integer knowledge, Integer logic, Integer agility, Integer sensitivity) {
+        int targetKnowledge = knowledge == null ? this.knowledge : knowledge;
+        int targetLogic = logic == null ? this.logic : logic;
+        int targetAgility = agility == null ? this.agility : agility;
+        int targetSensitivity = sensitivity == null ? this.sensitivity : sensitivity;
+
+        if (!isGrowthStatInRange(targetKnowledge) || !isGrowthStatInRange(targetLogic)
+                || !isGrowthStatInRange(targetAgility) || !isGrowthStatInRange(targetSensitivity)) {
+            throw new IllegalArgumentException("성장 스탯 범위를 확인해 주세요.");
+        }
+
+        this.knowledge = (short) targetKnowledge;
+        this.logic = (short) targetLogic;
+        this.agility = (short) targetAgility;
+        this.sensitivity = (short) targetSensitivity;
+    }
+
+    private boolean isGrowthStatInRange(int stat) {
+        return stat >= MIN_STAT && stat <= MAX_GROWTH_STAT;
     }
 }

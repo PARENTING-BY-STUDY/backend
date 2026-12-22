@@ -1,5 +1,8 @@
 package com.parentingbystudy.backend.learning.progress.service;
 
+import com.parentingbystudy.backend.daughter.core.entity.DaughterLifecycleState;
+import com.parentingbystudy.backend.daughter.core.service.DaughterService;
+import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterState;
 import com.parentingbystudy.backend.learning.progress.dto.response.SubtopicEntryResponse;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository.Target;
@@ -7,6 +10,9 @@ import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
+import com.parentingbystudy.backend.schedule.entity.MonthPlan;
+import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
+import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,14 +29,16 @@ import static org.mockito.Mockito.*;
 class SubtopicEntryServiceTest {
 
     private final SubtopicEntryRepository repository = mock(SubtopicEntryRepository.class);
-    private final MonthlyStudyResume monthly = mock(MonthlyStudyResume.class);
+    private final DaughterService daughters = mock(DaughterService.class);
+    private final MonthPlanRepository monthPlans = mock(MonthPlanRepository.class);
+    private final MonthPlan plan = mock(MonthPlan.class);
     private final UUID requestId = UUID.randomUUID();
     private final String key = requestId.toString();
     private final IdempotencyRepository records = mock(IdempotencyRepository.class);
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final EntryIdempotency entries = new EntryIdempotency(new IdempotencyService(
             records, mapper, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)), mapper);
-    private final SubtopicEntryService service = new SubtopicEntryService(repository, entries, Optional.of(monthly));
+    private final SubtopicEntryService service = new SubtopicEntryService(repository, entries, daughters, monthPlans);
 
     @BeforeEach
     void allowRequest() {
@@ -49,6 +57,14 @@ class SubtopicEntryServiceTest {
         when(repository.lockTarget(1, 3)).thenReturn(Optional.of(target));
     }
 
+    private void givenPlan(MonthPlanState state) {
+        when(daughters.getDaughterForUpdate(1, 2))
+                .thenReturn(new DaughterState((short) 1, (short) 5, DaughterLifecycleState.RAISING, (short) 0));
+        when(repository.findMonthPlanId(2, (short) 1, (short) 5)).thenReturn(Optional.of(7L));
+        when(monthPlans.findByMonthPlanIdForUpdate(7L)).thenReturn(Optional.of(plan));
+        when(plan.getPlanState()).thenReturn(state);
+    }
+
     @Test
     void firstEntryOpensChapterWithoutReleasingWait() {
         givenTarget(new Target(4, true, null, false, true));
@@ -56,7 +72,7 @@ class SubtopicEntryServiceTest {
 
         assertEquals(new SubtopicEntryResponse("3", "3", true, false), service.enter(1, 2, 3, false, key));
         verify(repository).selectSubtopic(4, 3);
-        verifyNoInteractions(monthly);
+        verifyNoInteractions(daughters, monthPlans);
     }
 
     @Test
@@ -66,7 +82,7 @@ class SubtopicEntryServiceTest {
 
         assertEquals(new SubtopicEntryResponse("3", "3", false, false), service.enter(1, 2, 3, false, key));
         verify(repository, never()).selectSubtopic(anyLong(), anyLong());
-        verifyNoInteractions(monthly);
+        verifyNoInteractions(daughters, monthPlans);
     }
 
     @Test
@@ -77,41 +93,59 @@ class SubtopicEntryServiceTest {
         assertEquals(new SubtopicEntryResponse("3", "3", false, false), service.enter(1, 2, 3, false, key));
         verify(repository, never()).unlock(anyLong(), anyLong());
         verify(repository, never()).selectSubtopic(anyLong(), anyLong());
-        verifyNoInteractions(monthly);
+        verifyNoInteractions(daughters, monthPlans);
     }
 
     @Test
     void resumeCanSelectAnAlreadyOpenChapter() {
-        when(monthly.resume(2, 4, 3)).thenReturn(true);
-        givenTarget(new Target(4, true, 5L, false, false));
+        givenPlan(MonthPlanState.WAITING_FOR_SUBTOPIC);
+        givenTarget(new Target(4, true, 3L, false, true));
         when(repository.unlock(4, 3)).thenReturn(false);
 
         assertEquals(new SubtopicEntryResponse("3", "3", false, true), service.enter(1, 2, 3, true, key));
-        var order = inOrder(monthly, repository);
-        order.verify(monthly).resume(2, 4, 3);
-        order.verify(repository).unlock(4, 3);
-        order.verify(repository).selectSubtopic(4, 3);
+        verify(plan).resumeIfWaiting();
+    }
+
+    @Test
+    void resumeLocksDaughterAndPlanBeforeProgress() {
+        givenPlan(MonthPlanState.WAITING_FOR_SUBTOPIC);
+        givenTarget(new Target(4, true, null, false, true));
+
+        service.enter(1, 2, 3, true, key);
+        var order = inOrder(daughters, monthPlans, repository);
+        order.verify(daughters).getDaughterForUpdate(1, 2);
+        order.verify(monthPlans).findByMonthPlanIdForUpdate(7L);
+        order.verify(repository).lockTarget(1, 3);
     }
 
     @Test
     void alreadyResumedDoesNotChangeChapterOrProgressEvenOnReplay() {
+        givenPlan(MonthPlanState.PLANNING);
         givenTarget(new Target(4, true, 5L, false, false));
-        when(monthly.resume(2, 4, 3)).thenReturn(false);
         var expected = new SubtopicEntryResponse("3", null, false, false);
 
         assertEquals(expected, service.enter(1, 2, 3, true, key));
         replaySavedRecord();
         assertEquals(expected, service.enter(1, 2, 3, true, key));
-        verify(monthly).resume(2, 4, 3);
+        verify(repository).lockTarget(1, 3);
+        verify(plan, never()).resumeIfWaiting();
         verify(repository, never()).unlock(anyLong(), anyLong());
         verify(repository, never()).selectSubtopic(anyLong(), anyLong());
     }
 
     @Test
-    void rejectedCandidateCannotUnlockChapter() {
-        givenTarget(new Target(4, true, null, false, true));
-        doThrow(new BusinessException(ErrorCode.DOCUMENT_PROCESSING)).when(monthly).resume(2, 4, 3);
-        assertRejected(service, true, ErrorCode.DOCUMENT_PROCESSING);
+    void onlyFirstTopicOfUnstudiedSubjectCanReleaseWait() {
+        givenPlan(MonthPlanState.WAITING_FOR_SUBTOPIC);
+        // 순서대로 첫 소주제가 아닌 경우, 다른 소주제를 학습 중인 경우, 과목을 완료한 경우다.
+        for (Target target : new Target[]{new Target(4, true, null, false, false),
+                new Target(4, true, 5L, false, true), new Target(4, true, 3L, true, true)}) {
+            givenTarget(target);
+            assertRejected(service, true, ErrorCode.SUBTOPIC_NOT_FOUND);
+        }
+        givenTarget(new Target(4, true, 3L, false, true));
+        when(repository.hasStudied(4)).thenReturn(true);
+        assertRejected(service, true, ErrorCode.SUBTOPIC_NOT_FOUND);
+        verify(plan, never()).resumeIfWaiting();
     }
 
     @Test
@@ -128,9 +162,10 @@ class SubtopicEntryServiceTest {
 
     @Test
     void unfinishedNoteCannotReleaseWait() {
+        givenPlan(MonthPlanState.WAITING_FOR_SUBTOPIC);
         givenTarget(new Target(4, false, null, false, true));
         assertRejected(service, true, ErrorCode.DOCUMENT_PROCESSING);
-        verifyNoInteractions(monthly);
+        verify(plan, never()).resumeIfWaiting();
     }
 
     @Test
@@ -141,7 +176,7 @@ class SubtopicEntryServiceTest {
 
     @Test
     void replayReturnsOriginalResponseWithoutRepeatingResume() {
-        when(monthly.resume(2, 4, 3)).thenReturn(true);
+        givenPlan(MonthPlanState.WAITING_FOR_SUBTOPIC);
         givenTarget(new Target(4, true, null, false, true));
         when(repository.unlock(4, 3)).thenReturn(true);
         var original = service.enter(1, 2, 3, true, key);
@@ -149,7 +184,7 @@ class SubtopicEntryServiceTest {
 
         assertTrue(original.newlyAdded());
         assertEquals(original, service.enter(1, 2, 3, true, key));
-        verify(monthly).resume(2, 4, 3);
+        verify(plan).resumeIfWaiting();
         verify(repository).unlock(4, 3);
         verify(repository).selectSubtopic(4, 3);
         verify(records).save(eq(1L), eq(requestId), anyString());
@@ -165,7 +200,7 @@ class SubtopicEntryServiceTest {
                 () -> service.enter(1, 2, 3, true, key)).getErrorCode());
         assertEquals(ErrorCode.IDEMPOTENCY_KEY_REUSED, assertThrows(BusinessException.class,
                 () -> service.enter(1, 2, 6, false, key)).getErrorCode());
-        verifyNoInteractions(monthly);
+        verifyNoInteractions(daughters, monthPlans);
         verify(repository).unlock(anyLong(), anyLong());
     }
 
@@ -195,13 +230,6 @@ class SubtopicEntryServiceTest {
         when(repository.unlock(4, 3)).thenReturn(true);
         assertTrue(service.enter(1, 2, 3, false, key).newlyAdded());
         verify(records).save(eq(1L), eq(requestId), anyString());
-    }
-
-    @Test
-    void missingMonthlyAdapterNeverAllowsPartialWrites() {
-        givenTarget(new Target(4, true, null, false, true));
-        assertRejected(new SubtopicEntryService(repository, entries, Optional.empty()),
-                true, ErrorCode.INTERNAL_SERVER_ERROR);
     }
 
     private void assertRejected(SubtopicEntryService subject, boolean resume, ErrorCode code) {
