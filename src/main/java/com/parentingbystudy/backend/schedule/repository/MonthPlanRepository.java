@@ -16,4 +16,16 @@ public interface MonthPlanRepository
     @Query("SELECT m FROM MonthPlan m WHERE m.monthPlanId = :monthPlanId")
     Optional<MonthPlan> findByMonthPlanIdForUpdate(
             @Param("monthPlanId") Long monthPlanId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT m FROM MonthPlan m
+        WHERE m.daughterId = :daughterId
+          AND m.gameYear = :gameYear
+          AND m.gameMonth = :gameMonth
+        """)
+    Optional<MonthPlan> findByDaughterIdAndGameYearAndGameMonthForUpdate(
+            @Param("daughterId") Long daughterId,
+            @Param("gameYear") short gameYear,
+            @Param("gameMonth") short gameMonth);
 }

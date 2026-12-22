@@ -13,6 +13,13 @@ public interface FestivalRepository extends JpaRepository<Festival, Long> {
     Optional<Festival> findByDaughterIdAndGameYear(Long daughterId, int gameYear);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select f from Festival f where f.daughterId = :daughterId and f.gameYear = :gameYear")
+    Optional<Festival> findByDaughterIdAndGameYearForUpdate(
+            @Param("daughterId") Long daughterId,
+            @Param("gameYear") int gameYear
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select f from Festival f where f.festivalId = :festivalId")
     Optional<Festival> findByFestivalIdForUpdate(@Param("festivalId") Long festivalId);
 }
