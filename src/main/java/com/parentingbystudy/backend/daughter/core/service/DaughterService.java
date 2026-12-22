@@ -51,6 +51,90 @@ public class DaughterService {
                 () -> new IdempotencyResult<>(HttpStatus.CREATED.value(), saveDaughter(memberId, request)));
     }
 
+    /**
+     * 딸의 소유권을 검증하고 잠금 상태에서 현재 육성 정보를 조회한다.
+     * 이후 상태 변경까지 일관성을 유지하려면 호출자의 트랜잭션 안에서 사용한다.
+     */
+    @Transactional
+    public DaughterState getDaughterForUpdate(long memberId, long gameId) {
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+
+        return new DaughterState(
+                daughter.getCurrentGameYear(),
+                daughter.getCurrentGameMonth(),
+                daughter.getLifecycleState(),
+                daughter.getStress()
+        );
+    }
+
+    private Daughter findOwnedDaughterForUpdate(long memberId, long gameId) {
+        Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));
+
+        if (daughter.getMemberId() != memberId) {
+            throw new BusinessException(ErrorCode.GAME_ACCESS_DENIED);
+        }
+
+        return daughter;
+    }
+
+    /**
+     * 호감도와 스트레스의 증감량을 반영하고 범위 제한 적용 후
+     * 실제 변경된 수치와 변화량을 반환한다. (ACT-API-009)
+     */
+    @Transactional
+    public StatChangeResult changeStats(
+            long memberId, long gameId,
+            int affectionDelta, int stressDelta) {
+
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+
+        if (daughter.getLifecycleState() == DaughterLifecycleState.ENDED) {
+            throw new BusinessException(ErrorCode.GAME_ENDED);
+        }
+
+        int previousAffection = daughter.getAffection();
+        int previousStress = daughter.getStress();
+
+        daughter.changeStats(affectionDelta, stressDelta);
+
+        return new StatChangeResult(
+                daughter.getAffection(),
+                daughter.getStress(),
+                daughter.getAffection() - previousAffection,
+                daughter.getStress() - previousStress
+        );
+    }
+
+    /**
+     * 전달된 호감도와 스트레스를 최종 수치로 설정한다.
+     * 공통 메서드 호출 시 변경 대상에서 제외된 항목은 null로 전달하여 기존 수치를 유지한다.
+     * (DBG-API-002)
+     */
+    @Transactional
+    public void setStats(
+            long memberId, long gameId,
+            Integer affection, Integer stress) {
+
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+
+        if (daughter.getLifecycleState() == DaughterLifecycleState.ENDED) {
+            throw new BusinessException(ErrorCode.GAME_ENDED);
+        }
+
+        int targetAffection = affection != null
+                ? affection : daughter.getAffection();
+
+        int targetStress = stress != null
+                ? stress : daughter.getStress();
+
+        try {
+            daughter.setStats(targetAffection, targetStress);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(ErrorCode.DEBUG_VALUE_OUT_OF_RANGE);
+        }
+    }
+
     private void validateBirthday(DaughterCreateRequest request) {
         try {
             MonthDay.of(request.birthMonth(), request.birthDay());
@@ -102,5 +186,21 @@ public class DaughterService {
                         daughter.getBirthDay(), daughter.getAge(), daughter.getAppearanceStage()),
                 new DaughterCreateResponse.Stats(daughter.getAffection(), daughter.getKnowledge(),
                         daughter.getLogic(), daughter.getAgility(), daughter.getSensitivity(), daughter.getStress()));
+    }
+
+    public record StatChangeResult(
+            int affection,
+            int stress,
+            int affectionDelta,
+            int stressDelta
+    ) {
+    }
+
+    public record DaughterState(
+            short year,
+            short month,
+            DaughterLifecycleState lifecycleState,
+            short stress
+    ) {
     }
 }

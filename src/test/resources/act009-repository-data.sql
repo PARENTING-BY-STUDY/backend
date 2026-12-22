@@ -1,3 +1,7 @@
+-- 휴식 완료 통합 테스트용 데이터
+-- 딸 9201은 휴식 2회를 완료했으며, 행동칸 9403 완료 시 누적 3회 보상을 검증한다.
+-- 딸 9202의 행동칸은 다른 딸의 행동칸 접근 및 횟수 집계 분리를 검증하는 데 사용한다.
+
 INSERT INTO tbl_member (
     member_id, email, nickname, terms_agreed_at,
     privacy_agreed_at, free_hint_next_reset_at

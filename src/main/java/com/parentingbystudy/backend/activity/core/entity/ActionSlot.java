@@ -42,6 +42,8 @@ public class ActionSlot {
     protected ActionSlot() {
     }
 
+    // 대화 없이 휴식을 완료할 수도 있으므로 시작 전 행동칸은 보상 적용 전 스트레스를 기록한다.
+    // 이미 진행 중인 행동칸은 기존 시작 스트레스를 유지한다. (ACT-API-009)
     public void completeRest(short currentStress) {
         if (status == ActionSlotStatus.NOT_STARTED) {
             this.initialStress = currentStress;
