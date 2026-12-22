@@ -97,6 +97,10 @@ class DaughterCreateIntegrationTest {
                 .containsEntry("stress", 0);
         assertThat(jdbc.queryForObject("SELECT began_at FROM tbl_daughter WHERE daughter_id = ?",
                 java.time.OffsetDateTime.class, Long.parseLong(gameId)).toInstant()).isEqualTo(NOW);
+        assertThat(jdbc.queryForList("SELECT emotion_code FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                String.class, Long.parseLong(gameId))).containsExactly("NEUTRAL");
+        assertThat(jdbc.queryForObject("SELECT assessed_at FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                java.time.OffsetDateTime.class, Long.parseLong(gameId)).toInstant()).isEqualTo(NOW);
         assertThat(gold(101L)).isEqualTo(345);
         assertThat(activeDaughters(101L)).isEqualTo(1);
     }
@@ -119,6 +123,9 @@ class DaughterCreateIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
         assertThat(activeDaughters(101L)).isEqualTo(1);
+        String gameId = JsonPath.read(first.getResponse().getContentAsString(), "$.gameId");
+        assertThat(jdbc.queryForList("SELECT emotion_code FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                String.class, Long.parseLong(gameId))).containsExactly("NEUTRAL");
         assertThat(storedKey(101L, key)).isTrue();
     }
 

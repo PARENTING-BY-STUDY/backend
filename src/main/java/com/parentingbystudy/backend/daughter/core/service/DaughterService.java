@@ -11,6 +11,7 @@ import com.parentingbystudy.backend.global.error.ErrorResponse;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
+import com.parentingbystudy.backend.relationship.service.EmotionAssessmentService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -33,13 +34,16 @@ public class DaughterService {
     private final IdempotencyService idempotencyService;
     private final ResourceAccessService resourceAccessService;
     private final Clock clock;
+    private final EmotionAssessmentService emotionAssessmentService;
 
     public DaughterService(DaughterRepository repository, IdempotencyService idempotencyService,
-                           ResourceAccessService resourceAccessService, Clock clock) {
+                           ResourceAccessService resourceAccessService, Clock clock,
+                           EmotionAssessmentService emotionAssessmentService) {
         this.repository = repository;
         this.idempotencyService = idempotencyService;
         this.resourceAccessService = resourceAccessService;
         this.clock = clock;
+        this.emotionAssessmentService = emotionAssessmentService;
     }
 
     @Transactional
@@ -198,6 +202,8 @@ public class DaughterService {
             }
             throw exception;
         }
+
+        emotionAssessmentService.getOrInitializeCurrentAssessment(daughter.getDaughterId());
 
         return new DaughterCreateResponse(
                 daughter.getDaughterId().toString(),
