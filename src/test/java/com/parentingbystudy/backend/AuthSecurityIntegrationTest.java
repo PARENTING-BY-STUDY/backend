@@ -259,7 +259,9 @@ class AuthSecurityIntegrationTest {
                 VALUES (1, ?, ?)
                 """, START.atOffset(ZoneOffset.UTC), START.plus(Duration.ofDays(7)).atOffset(ZoneOffset.UTC));
         String token = sessions.issue(1L);
-        mvc.perform(bearer(get("/v1/members/me/entry"), token)).andExpect(status().isOk());
+        mvc.perform(bearer(get("/v1/members/me/entry"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextScreen").value("WITHDRAWAL_PENDING"));
         mvc.perform(bearer(get("/v1/test/protected"), token)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.businessCode").value("WITHDRAWAL_PENDING"));
         mvc.perform(bearer(post("/v1/auth/logout"), token)).andExpect(status().isOk());
@@ -442,7 +444,7 @@ class AuthSecurityIntegrationTest {
             this.jdbc = jdbc;
         }
 
-        @GetMapping({"/v1/test/protected", "/v1/members/me/entry"})
+        @GetMapping("/v1/test/protected")
         Map<String, Long> protectedRequest(@AuthenticationPrincipal MemberPrincipal member) {
             return Map.of("memberId", member.memberId());
         }
