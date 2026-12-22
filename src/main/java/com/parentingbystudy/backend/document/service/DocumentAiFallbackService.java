@@ -1,0 +1,132 @@
+package com.parentingbystudy.backend.document.service;
+
+import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
+import com.parentingbystudy.backend.document.entity.SourceProcessingStage;
+import com.parentingbystudy.backend.document.entity.SourceProcessingStatus;
+import com.parentingbystudy.backend.document.repository.DocumentAiFallbackRepository;
+import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+@Service
+public class DocumentAiFallbackService {
+
+    // 열거형 선언 순서가 바뀌어도 처리 순서가 바뀌지 않도록 명시한다. (DOC-API-003)
+    private static final List<SourceProcessingStage> STAGES = List.of(
+            SourceProcessingStage.TEXT_EXTRACTION, SourceProcessingStage.INDEXING,
+            SourceProcessingStage.CONCEPT_EXTRACTION, SourceProcessingStage.CURRICULUM,
+            SourceProcessingStage.CONTENT_GENERATION
+    );
+    private static final int MAX_RETRIES = 3;
+
+    private final SourceProcessingAttemptRepository attempts;
+    private final DocumentAiFallbackRepository fallback;
+    private final Clock clock;
+    private final int maxRetries;
+
+    public DocumentAiFallbackService(SourceProcessingAttemptRepository attempts,
+                                     DocumentAiFallbackRepository fallback, Clock clock,
+                                     @Value("${app.ai.max-retries}") int maxRetries) {
+        this.attempts = attempts;
+        this.fallback = fallback;
+        this.clock = clock;
+        this.maxRetries = Math.clamp(maxRetries, 0, MAX_RETRIES);
+    }
+
+    /**
+     * 콜백과 재확인 배치가 DB에 저장된 결과를 같은 경로로 반영한다. (AI-API-006)
+     * 요청 인증과 원본·단계 대조 후 호출하며, 대기 행 등록까지 한 트랜잭션에서 처리한다.
+     * 새로 반영한 상태를 반환하며, 유효한 종료 결과가 없으면 빈 값을 반환한다.
+     */
+    @Transactional
+    public Optional<SourceProcessingStatus> applyResult(long attemptId) {
+        Long sourceId = fallback.lockSourceForAttempt(attemptId);
+        if (sourceId == null) {
+            return Optional.empty();
+        }
+
+        // 단계별 최신 행 중 가장 멀리 진행한 단계만 반영한다. 지연·중복 알림에는 후속 작업이 없다.
+        List<Long> latestIds = fallback.findLatestAttemptIds(sourceId);
+        Optional<SourceProcessingAttempt> current = attempts.findAllById(latestIds).stream()
+                .max(Comparator.comparingInt(row -> STAGES.indexOf(row.getStageCode())))
+                .filter(row -> row.getSourceAttemptId() == attemptId);
+        Instant now = clock.instant();
+        if (current.isEmpty() || fallback.markApplied(attemptId, now) == 0) {
+            return Optional.empty();
+        }
+
+        SourceProcessingAttempt attempt = current.get();
+        int index = STAGES.indexOf(attempt.getStageCode());
+
+        boolean failed = attempt.getStatusCode() == SourceProcessingStatus.FAILED;
+        if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
+            // 문항별 재생성은 AI-API-003에서 끝낸다. 여기서는 저장된 결과로 실제 편성 가능 여부만 확인한다.
+            var reason = findValidationFailure(sourceId);
+            if (reason.isPresent()) {
+                fallback.recordValidationFailure(attemptId, ErrorCode.AI_INPUT_UNPROCESSABLE.name(), reason.get());
+                failed = true;
+            }
+        }
+
+        if (failed) {
+            // 원본·단계별 최초 시도 이후 자동 재시도는 최대 3회다. 소진 후 DOC-API-003의
+            // 수동 요청은 한 번만 실행하며, 실패해도 자동 재시도 횟수를 초기화하지 않는다.
+            if (fallback.countStageAttempts(sourceId, attempt.getStageCode().name()) > maxRetries) {
+                return Optional.of(SourceProcessingStatus.FAILED);
+            }
+            fallback.enqueue(sourceId, attempt.getStageCode().name(), now);
+        } else {
+            if (index == STAGES.size() - 1) {
+                return Optional.of(SourceProcessingStatus.COMPLETED);
+            }
+            fallback.enqueue(sourceId, STAGES.get(index + 1).name(), now);
+        }
+        return Optional.of(SourceProcessingStatus.PENDING);
+    }
+
+    private Optional<String> findValidationFailure(long sourceId) {
+        var topics = fallback.findSubtopicContent(sourceId);
+        if (topics.isEmpty()) {
+            return Optional.of("학습 자료에 소주제가 없습니다.");
+        }
+        for (var topic : topics) {
+            if (!topic.isNoteReady()) {
+                return Optional.of("소주제 " + topic.getSubtopicId() + "의 정리 노트 또는 원문 근거가 부족합니다.");
+            }
+            // 서로 다른 활동의 문항을 합산하지 않는다. 한 활동이라도 한 칸을 채우면 된다. (DOC-009 S3-1)
+            if (topic.getCards() < 3 && topic.getOx() < 3 && topic.getChoices() < 3 && topic.getWritten() < 1) {
+                return Optional.of("소주제 " + topic.getSubtopicId() + "에 편성 가능한 학습 활동이 없습니다.");
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 동기 호출부가 일시적인 AI 장애로 분류한 경우에만 다시 호출한다. (DOC-API-004)
+     * 근거가 없다는 정상 답변은 그대로 전달하고, 장애가 계속되면 공통 503 문구만 노출한다.
+     */
+    public <T> T executeWithRetry(Supplier<T> request) {
+        for (int retries = 0; ; retries++) {
+            try {
+                return request.get();
+            } catch (BusinessException exception) {
+                if (exception.getErrorCode() != ErrorCode.AI_SERVICE_UNAVAILABLE) {
+                    throw exception;
+                }
+                if (retries >= maxRetries) {
+                    throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+                }
+            }
+        }
+    }
+}
