@@ -51,4 +51,23 @@ public class ActionSlot {
 
         this.status = ActionSlotStatus.COMPLETED;
     }
+
+    public ActionSlot(Long monthPlanId, short slotNo,
+                      ActivityType activityType, Long progressId) {
+        this.monthPlanId = monthPlanId;
+        this.slotNo = slotNo;
+        this.activityType = activityType;
+        this.progressId = progressId;
+        this.status = ActionSlotStatus.NOT_STARTED;
+    }
+
+    public void replan(ActivityType activityType, Long progressId) {
+        if (status != ActionSlotStatus.NOT_STARTED) {
+            throw new IllegalStateException("시작 전 행동칸만 재편성할 수 있습니다.");
+        }
+
+        this.activityType = activityType;
+        this.progressId = progressId;
+        this.subtopicId = null;
+    }
 }
