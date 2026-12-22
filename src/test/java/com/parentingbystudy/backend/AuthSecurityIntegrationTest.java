@@ -6,7 +6,6 @@ import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
-import com.parentingbystudy.backend.global.security.BearerToken;
 import com.parentingbystudy.backend.global.security.JwtTokenProvider;
 import com.parentingbystudy.backend.global.security.MemberPrincipal;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
@@ -54,6 +53,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -210,6 +210,81 @@ class AuthSecurityIntegrationTest {
         mvc.perform(bearer(post("/v1/auth/logout"), old)).andExpect(status().isOk());
         assertThat(sessions.authenticate(current).principal().memberId()).isEqualTo(1L);
     }
+
+    @Test
+    void logoutEndpointRevokesCurrentSessionAndPreservesOtherSessions() throws Exception {
+        String old = sessions.issue(1L);
+        String current = sessions.issue(1L);
+        String other = sessions.issue(2L);
+        Instant replacedAt = revokedAt(old);
+        clock.advance(Duration.ofMinutes(5));
+
+        mvc.perform(bearer(post("/v1/auth/logout"), old))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(reason(old)).isEqualTo("REPLACED");
+        assertThat(revokedAt(old)).isEqualTo(replacedAt);
+        assertThat(reason(current)).isNull();
+
+        mvc.perform(bearer(post("/v1/auth/logout"), current))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(reason(current)).isEqualTo("LOGOUT");
+        Instant loggedOutAt = revokedAt(current);
+        assertThat(loggedOutAt).isEqualTo(clock.instant());
+        assertThat(reason(other)).isNull();
+
+        clock.advance(Duration.ofMinutes(1));
+        mvc.perform(bearer(post("/v1/auth/logout"), current))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(revokedAt(current)).isEqualTo(loggedOutAt);
+        mvc.perform(bearer(get("/v1/test/protected"), current))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("AUTH_TOKEN_EXPIRED"));
+        mvc.perform(bearer(get("/v1/test/protected"), other))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void logoutEndpointAcceptsExpiredTokensAndPreservesExistingRevocation() throws Exception {
+        String idle = sessions.issue(1L);
+        clock.advance(Duration.ofHours(24));
+        assertCode(() -> sessions.authenticate(idle), ErrorCode.AUTH_TOKEN_EXPIRED);
+        Instant expiredAt = revokedAt(idle);
+
+        String absolute = sessions.issue(2L);
+        clock.advance(Duration.ofDays(31));
+        mvc.perform(bearer(post("/v1/auth/logout"), absolute))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(reason(absolute)).isEqualTo("LOGOUT");
+        assertThat(revokedAt(absolute)).isEqualTo(clock.instant());
+
+        mvc.perform(bearer(post("/v1/auth/logout"), idle))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(reason(idle)).isEqualTo("EXPIRED");
+        assertThat(revokedAt(idle)).isEqualTo(expiredAt);
+    }
+
+    @Test
+    void logoutEndpointIgnoresMissingMalformedAndUnmatchedTokens() throws Exception {
+        String current = sessions.issue(1L);
+        String unknown = tokens.issue(1L, UUID.randomUUID(), START);
+        String wrongOwner = tokens.issue(2L, tokenId(current), START);
+        JwtTokenProvider otherSigner = new JwtTokenProvider(
+                "different-signing-key-for-test-32bytes", Duration.ofDays(30), clock);
+        String badSignature = otherSigner.issue(1L, tokenId(current), START);
+
+        mvc.perform(post("/v1/auth/logout"))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        mvc.perform(post("/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Basic invalid"))
+                .andExpect(status().isOk()).andExpect(content().string(""));
+        for (String token : new String[]{unknown, wrongOwner, badSignature}) {
+            mvc.perform(bearer(post("/v1/auth/logout"), token))
+                    .andExpect(status().isOk()).andExpect(content().string(""));
+        }
+        assertThat(reason(current)).isNull();
+        mvc.perform(bearer(get("/v1/test/protected"), current))
+                .andExpect(status().isOk());
+    }
+
 
     @Test
     void serviceTokenIsSeparateFromUserJwt() throws Exception {
@@ -407,6 +482,12 @@ class AuthSecurityIntegrationTest {
                 String.class, tokenId(token));
     }
 
+    private Instant revokedAt(String token) {
+        return jdbc.queryForObject("SELECT revoked_at FROM tbl_session WHERE jti = ?",
+                java.time.OffsetDateTime.class, tokenId(token)).toInstant();
+    }
+
+
     private void assertCode(Runnable action, ErrorCode expected) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class,
                 exception -> assertThat(exception.getErrorCode()).isEqualTo(expected));
@@ -430,15 +511,13 @@ class AuthSecurityIntegrationTest {
 
     @RestController
     static class ProbeController {
-        private final SessionService sessions;
         private final IdempotencyService idempotency;
         private final ResourceAccessService access;
         private final JdbcTemplate jdbc;
         private CountDownLatch processing;
         private CountDownLatch release;
 
-        ProbeController(SessionService sessions, IdempotencyService idempotency, ResourceAccessService access, JdbcTemplate jdbc) {
-            this.sessions = sessions;
+        ProbeController(IdempotencyService idempotency, ResourceAccessService access, JdbcTemplate jdbc) {
             this.idempotency = idempotency;
             this.access = access;
             this.jdbc = jdbc;
@@ -447,11 +526,6 @@ class AuthSecurityIntegrationTest {
         @GetMapping("/v1/test/protected")
         Map<String, Long> protectedRequest(@AuthenticationPrincipal MemberPrincipal member) {
             return Map.of("memberId", member.memberId());
-        }
-
-        @PostMapping("/v1/auth/logout")
-        void logout(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-            sessions.logout(BearerToken.optional(authorization));
         }
 
         @PostMapping("/internal/v1/ai-callbacks/document-processing")
