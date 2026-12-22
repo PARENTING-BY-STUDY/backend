@@ -135,6 +135,27 @@ public class DaughterService {
         }
     }
 
+    @Transactional
+    public DaughterStats getStatsForUpdate(long memberId, long gameId) {
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+        return new DaughterStats(daughter.getKnowledge(), daughter.getLogic(), daughter.getAgility(),
+                daughter.getSensitivity(), daughter.getStress(), daughter.getAffection(), daughter.getLifecycleState());
+    }
+
+    @Transactional
+    public void setGrowthStats(long memberId, long gameId, Integer knowledge, Integer logic,
+                               Integer agility, Integer sensitivity) {
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+        if (daughter.getLifecycleState() == DaughterLifecycleState.ENDED) {
+            throw new BusinessException(ErrorCode.GAME_ENDED);
+        }
+        try {
+            daughter.setGrowthStats(knowledge, logic, agility, sensitivity);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(ErrorCode.DEBUG_VALUE_OUT_OF_RANGE);
+        }
+    }
+
     private void validateBirthday(DaughterCreateRequest request) {
         try {
             MonthDay.of(request.birthMonth(), request.birthDay());
@@ -194,6 +215,10 @@ public class DaughterService {
             int affectionDelta,
             int stressDelta
     ) {
+    }
+
+    public record DaughterStats(int knowledge, int logic, int agility, int sensitivity,
+                                int stress, int affection, DaughterLifecycleState lifecycleState) {
     }
 
     public record DaughterState(
