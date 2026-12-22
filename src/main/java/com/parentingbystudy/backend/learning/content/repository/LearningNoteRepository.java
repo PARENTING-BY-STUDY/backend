@@ -36,11 +36,11 @@ public class LearningNoteRepository {
                 JOIN tbl_subject_progress p ON p.material_id = m.material_id
                 JOIN tbl_chapter_unlock u ON u.progress_id = p.progress_id
                 JOIN tbl_subtopic s ON s.subtopic_id = u.subtopic_id AND s.source_id = m.source_id
-                JOIN tbl_note_block b ON b.subtopic_id = s.subtopic_id
+                LEFT JOIN tbl_note_block b ON b.subtopic_id = s.subtopic_id AND s.note_prepared_at IS NOT NULL
                 LEFT JOIN tbl_note_block_evidence e ON e.block_id = b.block_id
                 LEFT JOIN tbl_source_locator l ON l.locator_id = e.locator_id AND l.source_id = m.source_id
                 WHERE m.material_id = :documentId AND m.member_id = :memberId
-                  AND m.removed_at IS NULL AND NOT m.quota_locked AND s.note_prepared_at IS NOT NULL
+                  AND m.removed_at IS NULL AND NOT m.quota_locked
                 ORDER BY s.sort_no, s.subtopic_id, b.block_no, l.page_no, l.line_start, l.paragraph_no, l.locator_id
                 """, BlockRow.class)
                 .setParameter("memberId", memberId)

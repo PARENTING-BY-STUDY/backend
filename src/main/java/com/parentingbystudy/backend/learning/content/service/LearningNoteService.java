@@ -43,7 +43,12 @@ public class LearningNoteService {
 
         String document = Long.toString(documentId);
         String current = subject.currentId().toString();
-        var byChapter = notes.findUnlockedBlocks(memberId, documentId).stream()
+        var unlocked = notes.findUnlockedBlocks(memberId, documentId);
+        // 공개된 장이 아직 준비되지 않았거나 칸이 없으면 일부 장만 담긴 노트를 반환하지 않는다. (DOC-API-015)
+        if (unlocked.stream().anyMatch(row -> row.blockId() == null)) {
+            throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING);
+        }
+        var byChapter = unlocked.stream()
                 .collect(Collectors.groupingBy(BlockRow::chapterId, LinkedHashMap::new, Collectors.toList()));
         if (!byChapter.containsKey(subject.currentId())) {
             throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING);
