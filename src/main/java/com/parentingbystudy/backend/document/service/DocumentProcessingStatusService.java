@@ -1,11 +1,9 @@
 package com.parentingbystudy.backend.document.service;
 
-import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
-import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Curriculum;
-import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Subtopic;
 import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse;
-import com.parentingbystudy.backend.document.entity.SourceProcessingStage;
-import com.parentingbystudy.backend.document.entity.SourceProcessingStatus;
+import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Curriculum;
+import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
+import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Subtopic;
 import com.parentingbystudy.backend.document.repository.DocumentStatusQueryRepository;
 import com.parentingbystudy.backend.document.repository.DocumentStatusQueryRepository.LatestAttempt;
 import com.parentingbystudy.backend.global.error.BusinessException;
@@ -39,7 +37,7 @@ public class DocumentProcessingStatusService {
 
         // 3. 상태 판정
         String responseId = String.valueOf(documentId);
-        Status status = decideStatus(attempt);
+        Status status = DocumentStatusRule.decide(attempt);
 
         // 4. 상태별 응답 생성 (READY만 커리큘럼, FAILED만 실패 정보)
         return switch (status) {
@@ -50,29 +48,6 @@ public class DocumentProcessingStatusService {
             case QUEUED, PROCESSING -> new DocumentProcessingStatusResponse(
                     responseId, status, null, null, null);
         };
-    }
-
-    private Status decideStatus(LatestAttempt attempt) {
-        // QUEUED: 첫 색인 대기
-        if (attempt.stage() == SourceProcessingStage.INDEXING
-                && attempt.status() == SourceProcessingStatus.PENDING
-                && attempt.attemptNo() == 1) {
-            return Status.QUEUED;
-        }
-
-        // READY: 마지막 단계 완료 반영, 남은 작업 없음
-        if (attempt.stage() == SourceProcessingStage.CONTENT_GENERATION
-                && attempt.status() == SourceProcessingStatus.COMPLETED
-                && attempt.applied()
-                && !attempt.hasOpenAttempt()) {
-            return Status.READY;
-        }
-        // FAILED: 반영된 실패 (반영 전 실패는 처리 중)
-        if (attempt.status() == SourceProcessingStatus.FAILED && attempt.applied()) {
-            return Status.FAILED;
-        }
-        // PROCESSING: 그 밖의 모든 경우
-        return Status.PROCESSING;
     }
 
     // 소주제 행 → 응답 형식 변환 (sortNo → position)

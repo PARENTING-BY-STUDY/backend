@@ -26,9 +26,6 @@ import java.util.Locale;
 @Service
 public class DocumentUploadService {
 
-    private static final int FREE_MATERIAL_LIMIT = 1;
-    private static final int PAID_MATERIAL_LIMIT = 10;
-
     private final SourceRepository sourceRepository;
     private final MemberMaterialRepository memberMaterialRepository;
     private final SourceProcessingAttemptRepository attemptRepository;
@@ -104,7 +101,7 @@ public class DocumentUploadService {
         lockMemberUpload(memberId);
         long materialCount = memberMaterialRepository.countByMemberIdAndRemovedAtIsNull(memberId);
 
-        if (materialCount >= (paid ? PAID_MATERIAL_LIMIT : FREE_MATERIAL_LIMIT)) {
+        if (materialCount >= (paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT)) {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
         }
 
