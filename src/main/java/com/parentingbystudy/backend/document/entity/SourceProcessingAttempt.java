@@ -130,9 +130,16 @@ public class SourceProcessingAttempt {
     // AI 서버에 넘길 색인 시도를 대기 상태로 등록한다.
     public static SourceProcessingAttempt pendingIndexing(
             Source source, int attemptNo, Instant registeredAt) {
+        return pending(source, SourceProcessingStage.INDEXING, attemptNo, registeredAt);
+    }
 
+    public static SourceProcessingAttempt pending(
+            Source source, SourceProcessingStage stageCode, int attemptNo, Instant registeredAt) {
+        if (stageCode == null) {
+            throw new IllegalArgumentException("처리 단계는 필수입니다.");
+        }
         return new SourceProcessingAttempt(
-                source, SourceProcessingStage.INDEXING, attemptNo,
+                source, stageCode, attemptNo,
                 SourceProcessingStatus.PENDING, registeredAt, null, null
         );
     }
@@ -145,5 +152,23 @@ public class SourceProcessingAttempt {
         }
 
         this.statusCode = SourceProcessingStatus.PROCESSING;
+    }
+
+    // 콜백과 배치가 같은 처리 결과를 두 번 반영하지 않도록 최초 반영 시각을 남긴다.
+    public void markApplied(Instant appliedAt) {
+        if (this.appliedAt != null) {
+            throw new IllegalStateException("이미 반영된 처리 시도입니다.");
+        }
+
+        if ((statusCode != SourceProcessingStatus.COMPLETED
+                && statusCode != SourceProcessingStatus.FAILED) || finishedAt == null) {
+            throw new IllegalStateException("종료된 처리 시도만 반영할 수 있습니다.");
+        }
+
+        if (appliedAt == null || appliedAt.isBefore(finishedAt)) {
+            throw new IllegalArgumentException("반영 시각은 종료 시각과 같거나 그 이후여야 합니다.");
+        }
+
+        this.appliedAt = appliedAt;
     }
 }
