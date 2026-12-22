@@ -46,6 +46,36 @@ public class FestivalResult {
     @Column(name = "rewarded_at")
     private OffsetDateTime rewardedAt;
 
+    public static FestivalResult createRewarded(
+            Long festivalId,
+            FestivalRankRule rankRule,
+            OffsetDateTime finalizedAt,
+            int grantedStatDelta,
+            int grantedGold,
+            OffsetDateTime rewardedAt
+    ) {
+        return FestivalResult.builder()
+                .festivalId(festivalId)
+                .rankRule(rankRule)
+                .finalizedAt(finalizedAt)
+                .grantedStatDelta(grantedStatDelta)
+                .grantedGold(grantedGold)
+                .rewardedAt(rewardedAt)
+                .build();
+    }
+
+    public boolean isRewarded() {
+        return rewardedAt != null;
+    }
+
+    public FestivalResult markRewarded(int actualStatDelta, int actualGold, OffsetDateTime appliedAt) {
+        return toBuilder()
+                .grantedStatDelta(actualStatDelta)
+                .grantedGold(actualGold)
+                .rewardedAt(appliedAt)
+                .build();
+    }
+
     public int resolveStatBonus() {
         return grantedStatDelta != null ? grantedStatDelta : rankRule.getStatBonus();
     }
