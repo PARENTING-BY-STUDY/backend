@@ -45,4 +45,22 @@ public class MemberAuth {
         auth.loginProvider = LoginProvider.EMAIL;
         return auth;
     }
+
+    public boolean isLockedAt(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
+    }
+
+    public boolean recordLoginFailure(int failureLimit, Instant unlockAt) {
+        failureCount++;
+        if (failureCount >= failureLimit) {
+            lockedUntil = unlockAt;
+            return true;
+        }
+        return false;
+    }
+
+    public void resetLoginFailures() {
+        failureCount = 0;
+        lockedUntil = null;
+    }
 }

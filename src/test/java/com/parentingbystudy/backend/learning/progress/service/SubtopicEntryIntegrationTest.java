@@ -1,21 +1,31 @@
 package com.parentingbystudy.backend.learning.progress.service;
 
+import com.parentingbystudy.backend.daughter.core.entity.Daughter;
+import com.parentingbystudy.backend.daughter.core.repository.DaughterRepository;
+import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
+import com.parentingbystudy.backend.global.security.ResourceAccessRepository;
+import com.parentingbystudy.backend.global.security.ResourceAccessService;
+import com.parentingbystudy.backend.learning.progress.dto.response.SubtopicEntryResponse;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
+import com.parentingbystudy.backend.schedule.entity.MonthPlan;
+import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -24,7 +34,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,8 +49,11 @@ class SubtopicEntryIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
+    @EntityScan(basePackageClasses = {Daughter.class, MonthPlan.class})
+    @EnableJpaRepositories(basePackageClasses = {DaughterRepository.class, MonthPlanRepository.class})
     @Import({SubtopicEntryService.class, SubtopicEntryRepository.class, EntryIdempotency.class,
-            IdempotencyService.class, IdempotencyRepository.class})
+            IdempotencyService.class, IdempotencyRepository.class, DaughterService.class,
+            ResourceAccessService.class, ResourceAccessRepository.class})
     static class Config {
         @Bean
         @ServiceConnection
@@ -156,6 +172,25 @@ class SubtopicEntryIntegrationTest {
         assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "PROCESSING"})
+    void extraQuestionAttemptDoesNotBlockEntryButDocumentAttemptStillDoes(String status) {
+        // 추가 출제는 이미 준비된 자료에 문항만 더하므로 같은 자료를 쓰는 회원의 진입을 막지 않는다.
+        db.update("INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key) VALUES (?, '광합성')", topic);
+        db.update("""
+                INSERT INTO tbl_source_processing_attempt
+                    (source_id, stage_code, attempt_no, status_code, validation_result)
+                VALUES (?, 'CONTENT_GENERATION', 2, ?, jsonb_build_object(
+                    'purpose', 'EXTRA_QUESTION', 'subtopicId', ?::bigint, 'conceptKey', '광합성',
+                    'subjectiveKind', 'DEFINITION', 'requestId', ?::text)::text)
+                """, source, status, topic, key);
+        assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
+
+        addAttempt(source, status);
+        assertEquals(ErrorCode.DOCUMENT_PROCESSING, assertThrows(BusinessException.class,
+                () -> service.enter(member, game, topic, false, UUID.randomUUID().toString())).getErrorCode());
+    }
+
     private long addAttempt(long sourceId, String status) {
         return db.queryForObject("""
                 INSERT INTO tbl_source_processing_attempt (source_id, stage_code, attempt_no, status_code)
@@ -202,6 +237,114 @@ class SubtopicEntryIntegrationTest {
         assertTrue(records.find(member, UUID.fromString(key)).isEmpty());
         assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
         assertEquals(1, chapterCount());
+    }
+
+    @Test
+    void resumeReleasesWaitAndOpensFirstChapterTogether() {
+        long plan = addPlan(1, "WAITING_FOR_SUBTOPIC");
+        long nextMonth = addPlan(2, "WAITING_FOR_SUBTOPIC");
+
+        var response = service.enter(member, game, topic, true, key);
+        assertEquals(new SubtopicEntryResponse(Long.toString(topic), Long.toString(topic), true, true), response);
+        assertEquals("PLANNING", planState(plan));
+        assertEquals("WAITING_FOR_SUBTOPIC", planState(nextMonth));
+        assertEquals(topic, currentTopic());
+        assertEquals(1, chapterCount());
+
+        assertEquals(response, service.enter(member, game, topic, true, key));
+        // 다른 키로 다시 재개하면 이미 풀린 대기이므로 아무것도 바꾸지 않는다.
+        assertEquals(new SubtopicEntryResponse(Long.toString(topic), null, false, false),
+                service.enter(member, game, topic, true, UUID.randomUUID().toString()));
+        assertEquals("PLANNING", planState(plan));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PLANNING", "IN_PROGRESS", "COMPLETED", "SKIPPED"})
+    void resumeWithoutWaitChangesNothing(String state) {
+        long plan = addPlan(1, state);
+        assertEquals(new SubtopicEntryResponse(Long.toString(topic), null, false, false),
+                service.enter(member, game, topic, true, key));
+        assertEquals(state, planState(plan));
+        assertNull(currentTopic());
+        assertEquals(0, chapterCount());
+    }
+
+    @Test
+    void ordinaryEntryKeepsWaitAndCanStillBeResumed() {
+        long plan = addPlan(1, "WAITING_FOR_SUBTOPIC");
+        assertFalse(service.enter(member, game, topic, false, key).resumed());
+        assertEquals("WAITING_FOR_SUBTOPIC", planState(plan));
+
+        assertEquals(new SubtopicEntryResponse(Long.toString(topic), Long.toString(topic), false, true),
+                service.enter(member, game, topic, true, UUID.randomUUID().toString()));
+        assertEquals("PLANNING", planState(plan));
+    }
+
+    @Test
+    void alreadyStudiedSubjectCannotReleaseWait() {
+        long previous = addPlan(1, "COMPLETED");
+        long slot = db.queryForObject("""
+                INSERT INTO tbl_action_slot (month_plan_id, slot_no, activity_type, progress_id, subtopic_id, status_code)
+                VALUES (?, 1, 'FLASHCARD', ?, ?, 'COMPLETED') RETURNING slot_id
+                """, Long.class, previous, progress, topic);
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id = ? WHERE progress_id = ?", topic, progress);
+        db.update("UPDATE tbl_daughter SET current_game_month = 2 WHERE daughter_id = ?", game);
+        long plan = addPlan(2, "WAITING_FOR_SUBTOPIC");
+
+        assertEquals(ErrorCode.SUBTOPIC_NOT_FOUND, assertThrows(BusinessException.class,
+                () -> service.enter(member, game, topic, true, key)).getErrorCode());
+        assertEquals("WAITING_FOR_SUBTOPIC", planState(plan));
+
+        // 편성만 된 행동칸은 학습 기록이 아니다.
+        db.update("UPDATE tbl_action_slot SET status_code = 'NOT_STARTED' WHERE slot_id = ?", slot);
+        assertTrue(service.enter(member, game, topic, true, key).resumed());
+    }
+
+    @Test
+    void failureAfterResumeRestoresWait() {
+        long plan = addPlan(1, "WAITING_FOR_SUBTOPIC");
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            assertTrue(service.enter(member, game, topic, true, key).resumed());
+            status.setRollbackOnly();
+        });
+        assertEquals("WAITING_FOR_SUBTOPIC", planState(plan));
+        assertNull(currentTopic());
+        assertEquals(0, chapterCount());
+    }
+
+    @Test
+    void onlyOneOfConcurrentResumesReleasesWait() {
+        long plan = addPlan(1, "WAITING_FOR_SUBTOPIC");
+        var ready = new CountDownLatch(2);
+        var requests = List.of(1, 2).stream().map(ignored -> CompletableFuture.supplyAsync(() -> {
+            ready.countDown();
+            try {
+                ready.await();
+            } catch (InterruptedException exception) {
+                throw new IllegalStateException(exception);
+            }
+            return service.enter(member, game, topic, true, UUID.randomUUID().toString());
+        })).toList();
+
+        assertEquals(1, requests.stream().map(CompletableFuture::join).filter(SubtopicEntryResponse::resumed).count());
+        assertEquals("PLANNING", planState(plan));
+        assertEquals(1, chapterCount());
+    }
+
+    private long addPlan(int month, String state) {
+        return db.queryForObject("""
+                INSERT INTO tbl_month_plan (daughter_id, game_year, game_month, plan_state)
+                VALUES (?, 1, ?, ?) RETURNING month_plan_id
+                """, Long.class, game, month, state);
+    }
+
+    private String planState(long planId) {
+        return db.queryForObject("SELECT plan_state FROM tbl_month_plan WHERE month_plan_id = ?", String.class, planId);
+    }
+
+    private Long currentTopic() {
+        return db.queryForObject(
+                "SELECT current_subtopic_id FROM tbl_subject_progress WHERE progress_id = ?", Long.class, progress);
     }
 
     private int chapterCount() {
