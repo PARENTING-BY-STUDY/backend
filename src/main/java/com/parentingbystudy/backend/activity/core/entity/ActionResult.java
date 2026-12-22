@@ -47,6 +47,7 @@ public class ActionResult {
     protected ActionResult() {
     }
 
+    // 휴식 결과는 실제 스트레스와 호감도 변화량만 반영하며 성장 스탯과 금화 보상은 0으로 유지한다. (ACT-API-009)
     public ActionResult(Long slotId, short stressDelta,
                         short affectionDelta, Instant appliedAt) {
         this.slotId = slotId;

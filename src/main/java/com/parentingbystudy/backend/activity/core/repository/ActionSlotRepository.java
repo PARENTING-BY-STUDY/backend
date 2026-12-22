@@ -20,11 +20,24 @@ public interface ActionSlotRepository
     Optional<ActionSlot> findBySlotIdForUpdate(
             @Param("slotId") Long slotId);
 
+    // 요청한 행동칸이 해당 딸의 월간 일정에 속하는지 확인한다. (ACT-API-009)
+    @Query("""
+        SELECT s.monthPlanId
+        FROM ActionSlot s, MonthPlan m
+        WHERE s.monthPlanId = m.monthPlanId
+          AND s.slotId = :slotId
+          AND m.daughterId = :daughterId
+        """)
+    Optional<Long> findMonthPlanIdBySlotIdAndDaughterId(
+            @Param("slotId") Long slotId,
+            @Param("daughterId") Long daughterId);
+
     boolean existsByMonthPlanIdAndSlotNoLessThanAndStatusNot(
             Long monthPlanId,
             short slotNo,
             ActionSlotStatus status);
 
+    // 완료 상태와 결과가 모두 기록된 행동칸만 누적 횟수에 포함한다. (ACT-API-009)
     @Query("""
             SELECT COUNT(s)
             FROM ActionSlot s, MonthPlan m, ActionResult r
