@@ -35,6 +35,13 @@ public class MonthPlan {
         }
     }
 
+    public MonthPlan(Long daughterId, short gameYear, short gameMonth) {
+        this.daughterId = daughterId;
+        this.gameYear = gameYear;
+        this.gameMonth = gameMonth;
+        this.planState = MonthPlanState.PLANNING;
+    }
+
     // 소주제 대기는 달이 바뀔 때 생겨 아직 활동 전이므로 일정 편성부터 다시 시작한다. (SCH-API-002)
     public void resumeIfWaiting() {
         if (planState == MonthPlanState.WAITING_FOR_SUBTOPIC) {

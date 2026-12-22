@@ -88,11 +88,30 @@ public class Festival {
         return eventKind != null || festivalState == FestivalState.IN_PROGRESS;
     }
 
+    public boolean canRetryContent() {
+        return festivalState == FestivalState.IN_PROGRESS
+                && eventKind != null
+                && contentState == FestivalContentState.FAILED;
+    }
+
     public Festival selectEvent(FestivalEventKind selectedEventKind, FestivalContentState initialContentState) {
         return toBuilder()
                 .eventKind(selectedEventKind)
                 .festivalState(FestivalState.IN_PROGRESS)
                 .contentState(initialContentState)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    // 최종 실패(FAILED) 이후 수동 재시도 시 새 자동 재시도 사이클을 시작한다 (FES-API-010, D-수확제-02)
+    public Festival retryContent(FestivalContentState nextContentState) {
+        FestivalContentState resolvedState = nextContentState != null
+                ? nextContentState
+                : FestivalContentState.PROCESSING;
+        return toBuilder()
+                .contentState(resolvedState)
+                .contentRetryCount(0)
                 .contentFailureReason(null)
                 .contentFailureStep(null)
                 .build();

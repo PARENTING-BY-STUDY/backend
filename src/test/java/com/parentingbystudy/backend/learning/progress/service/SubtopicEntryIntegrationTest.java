@@ -11,6 +11,9 @@ import com.parentingbystudy.backend.global.security.ResourceAccessRepository;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.learning.progress.dto.response.SubtopicEntryResponse;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
+import com.parentingbystudy.backend.relationship.entity.EmotionAssessment;
+import com.parentingbystudy.backend.relationship.repository.EmotionAssessmentRepository;
+import com.parentingbystudy.backend.relationship.service.EmotionAssessmentService;
 import com.parentingbystudy.backend.schedule.entity.MonthPlan;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,10 +52,11 @@ class SubtopicEntryIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan(basePackageClasses = {Daughter.class, MonthPlan.class})
-    @EnableJpaRepositories(basePackageClasses = {DaughterRepository.class, MonthPlanRepository.class})
+    @EntityScan(basePackageClasses = {Daughter.class, MonthPlan.class, EmotionAssessment.class})
+    @EnableJpaRepositories(basePackageClasses = {DaughterRepository.class, MonthPlanRepository.class,
+            EmotionAssessmentRepository.class})
     @Import({SubtopicEntryService.class, SubtopicEntryRepository.class, EntryIdempotency.class,
-            IdempotencyService.class, IdempotencyRepository.class, DaughterService.class,
+            IdempotencyService.class, IdempotencyRepository.class, DaughterService.class, EmotionAssessmentService.class,
             ResourceAccessService.class, ResourceAccessRepository.class})
     static class Config {
         @Bean
