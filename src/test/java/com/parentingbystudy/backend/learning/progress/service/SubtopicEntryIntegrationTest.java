@@ -156,6 +156,25 @@ class SubtopicEntryIntegrationTest {
         assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "PROCESSING"})
+    void extraQuestionAttemptDoesNotBlockEntryButDocumentAttemptStillDoes(String status) {
+        // 추가 출제는 이미 준비된 자료에 문항만 더하므로 같은 자료를 쓰는 회원의 진입을 막지 않는다.
+        db.update("INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key) VALUES (?, '광합성')", topic);
+        db.update("""
+                INSERT INTO tbl_source_processing_attempt
+                    (source_id, stage_code, attempt_no, status_code, validation_result)
+                VALUES (?, 'CONTENT_GENERATION', 2, ?, jsonb_build_object(
+                    'purpose', 'EXTRA_QUESTION', 'subtopicId', ?::bigint, 'conceptKey', '광합성',
+                    'subjectiveKind', 'DEFINITION', 'requestId', ?::text)::text)
+                """, source, status, topic, key);
+        assertTrue(service.enter(member, game, topic, false, key).newlyAdded());
+
+        addAttempt(source, status);
+        assertEquals(ErrorCode.DOCUMENT_PROCESSING, assertThrows(BusinessException.class,
+                () -> service.enter(member, game, topic, false, UUID.randomUUID().toString())).getErrorCode());
+    }
+
     private long addAttempt(long sourceId, String status) {
         return db.queryForObject("""
                 INSERT INTO tbl_source_processing_attempt (source_id, stage_code, attempt_no, status_code)
