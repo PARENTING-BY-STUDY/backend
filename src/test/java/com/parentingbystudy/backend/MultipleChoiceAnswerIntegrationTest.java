@@ -14,6 +14,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.NullSource;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
 
@@ -42,6 +45,9 @@ class MultipleChoiceAnswerIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ObjectMapper mapper;
 
     @Test
     void submitsFirstCorrectAnswerAndOpensNextQuestion() throws Exception {
@@ -260,6 +266,540 @@ class MultipleChoiceAnswerIntegrationTest {
                 WHERE slot_question_id = ?
                 """, Integer.class, FIRST_QUESTION_ID))
                 .isEqualTo(expectedDelta);
+    }
+
+    @Test
+    void sameKeyReturnsPreviousAnswerWithoutDuplicateStress() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+        String key = UUID.randomUUID().toString();
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        // 최초 답안 제출 결과를 저장한다. (ACT-API-004)
+        String firstResponse = mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        key, request))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // 동일한 요청 키와 답안으로 재요청한다. (ACT-API-004)
+        String secondResponse = mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        key, request))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(mapper.readTree(secondResponse))
+                .isEqualTo(mapper.readTree(firstResponse));
+
+        // 스트레스가 한 번만 반영되었는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(40);
+    }
+
+    @Test
+    void rejectsSameKeyWithDifferentAnswer() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+        String key = UUID.randomUUID().toString();
+
+        String correctRequest = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        String incorrectRequest = """
+            {
+              "choiceId": "49512"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        key, correctRequest))
+                .andExpect(status().isOk());
+
+        // 동일 요청 키에 다른 답안을 제출하면 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        key, incorrectRequest))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("IDEMPOTENCY_KEY_REUSED"));
+
+        // 최초 답안의 스트레스 반영 결과를 유지한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(40);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT selected_slot_option_id
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Long.class, FIRST_QUESTION_ID))
+                .isEqualTo(FIRST_CORRECT_CHOICE_ID);
+    }
+
+    @Test
+    void rejectsAlreadyAnsweredQuestionWithNewKey() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        // 최초 답안을 정상적으로 제출한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isOk());
+
+        // 새로운 요청 키로 이미 답한 문항을 재제출하면 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("ANSWER_ALREADY_SUBMITTED"));
+
+        // 스트레스가 중복 반영되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(40);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"999999", "49521"})
+    void rejectsInvalidChoiceId(long choiceId) throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "%d"
+            }
+            """.formatted(choiceId);
+
+        // 유효하지 않은 보기를 제출하면 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("ANSWER_INVALID"))
+                .andExpect(jsonPath("$.fieldErrors[0].field")
+                        .value("choiceId"));
+
+        // 스트레스가 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        // 미응답 상태가 유지되는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @Test
+    void rejectsAnswerForUnopenedQuestion() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49521"
+            }
+            """;
+
+        // 개시되지 않은 두 번째 문항에 답안을 제출하면 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4952L,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("SLOT_STATE_INVALID"));
+
+        // 스트레스가 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        // 두 번째 문항의 미개시·미응답 상태를 유지한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject("""
+            SELECT opened_at IS NULL AND answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, 4952L)).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NOT_STARTED", "COMPLETED"})
+    void rejectsAnswerForInvalidSlotStatus(String slotStatus) throws Exception {
+
+        // 행동칸을 답안 제출이 불가능한 상태로 변경한다. (ACT-API-004)
+        jdbc.update(
+                "UPDATE tbl_action_slot SET status_code = ? WHERE slot_id = ?",
+                slotStatus, ATTEMPT_ID);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("SLOT_STATE_INVALID"));
+
+        // 스트레스가 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @Test
+    void rejectsAnswerForAnotherMembersGame() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49541"
+            }
+            """;
+
+        // 다른 회원의 딸에 대한 답안 제출을 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, 4202L, 4802L, 4954L,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("GAME_ACCESS_DENIED"));
+
+        // 다른 회원의 딸 스탯이 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, 4202L)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, 4954L)).isTrue();
+    }
+
+    @Test
+    void rejectsAttemptBelongingToAnotherGame() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49541"
+            }
+            """;
+
+        // 본인 딸에 속하지 않는 퀴즈 진행 ID를 사용하면 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, 4802L, 4954L,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("QUIZ_ATTEMPT_NOT_FOUND"));
+
+        // 다른 딸의 스트레스가 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, 4202L)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, 4954L)).isTrue();
+    }
+
+    @Test
+    void rejectsAnswerForAnotherMembersDocument() throws Exception {
+
+        // 과목 소유권이 일치하지 않는 상황을 구성한다. (ACT-API-004)
+        jdbc.update("""
+            INSERT INTO tbl_member (
+                member_id, email, nickname, terms_agreed_at,
+                privacy_agreed_at, free_hint_next_reset_at
+            )
+            VALUES (
+                4103, 'choice3@example.test', '객관식테스트3',
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            )
+            """);
+
+        jdbc.update("""
+            UPDATE tbl_member_material
+            SET member_id = 4103
+            WHERE material_id = 4401
+            """);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("DOCUMENT_ACCESS_DENIED"));
+
+        // 답안 및 스트레스가 변경되지 않았는지 확인한다. (ACT-API-004)
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @Test
+    void rejectsAnswerForRemovedDocument() throws Exception {
+
+        // 연결된 과목의 삭제 상태를 구성한다. (ACT-API-004)
+        jdbc.update("""
+            UPDATE tbl_member_material
+            SET removed_at = CURRENT_TIMESTAMP
+            WHERE material_id = 4401
+            """);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("DOCUMENT_NOT_FOUND"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @Test
+    void rejectsAnswerForDocumentNotReady() throws Exception {
+
+        // 콘텐츠 생성이 대기 중인 상태를 구성한다. (ACT-API-004)
+        jdbc.update("""
+            INSERT INTO tbl_source_processing_attempt (
+                source_id, stage_code, attempt_no, status_code
+            )
+            VALUES (4301, 'CONTENT_GENERATION', 2, 'PENDING')
+            """);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("SLOT_STATE_INVALID"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}",
+            "{\"choiceId\":null}",
+            "{\"choiceId\":\"\"}",
+            "{\"choiceId\":49511}",
+            "{\"choiceId\":\"abc\"}",
+            "{\"choiceId\":\"0\"}"
+    })
+    void rejectsInvalidAnswerInput(String request) throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        // 필수 입력값 누락 및 형식 오류를 검증한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("ANSWER_INVALID"))
+                .andExpect(jsonPath("$.fieldErrors[0].field")
+                        .value("choiceId"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "999999, 4951",
+            "4801, 999999",
+            "4801, 4954"
+    })
+    void rejectsInvalidAttemptOrQuestion(
+            long attemptId, long questionId) throws Exception {
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        // 유효하지 않은 퀴즈 진행 및 문항 ID를 거절한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, attemptId, questionId,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("QUIZ_ATTEMPT_NOT_FOUND"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+    }
+
+    @Test
+    void rejectsAnswerForLockedDocument() throws Exception {
+
+        // 연결된 과목의 구독 잠금 상태를 구성한다. (ACT-API-004)
+        jdbc.update("""
+            UPDATE tbl_member_material
+            SET quota_locked = TRUE
+            WHERE material_id = 4401
+            """);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), request))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("SUBSCRIPTION_REQUIRED"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT answer_state IS NULL
+            FROM tbl_slot_question
+            WHERE slot_question_id = ?
+            """, Boolean.class, FIRST_QUESTION_ID)).isTrue();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "not-a-uuid", "1-1-1-1-1"})
+    void rejectsInvalidIdempotencyKey(String key) throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        // 멱등성 키 누락 및 UUID 형식 오류를 검증한다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        key, request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fieldErrors[0].field")
+                        .value("Idempotency-Key"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
+    }
+
+    @Test
+    void rejectsUnauthenticatedAnswerRequest() throws Exception {
+
+        String request = """
+            {
+              "choiceId": "49511"
+            }
+            """;
+
+        // 인증 정보 없이 답안을 제출하면 거절한다. (ACT-API-004)
+        mvc.perform(post(
+                        "/v1/games/{gameId}/quiz-attempts/{attemptId}/questions/{questionId}/answers",
+                        GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode")
+                        .value("AUTHENTICATION_REQUIRED"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(50);
     }
 
     private MockHttpServletRequestBuilder answerRequest(
