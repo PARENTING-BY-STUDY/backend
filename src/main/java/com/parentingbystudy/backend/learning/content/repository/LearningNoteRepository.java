@@ -38,6 +38,7 @@ public class LearningNoteRepository {
                 JOIN tbl_subtopic s ON s.subtopic_id = u.subtopic_id AND s.source_id = m.source_id
                 LEFT JOIN tbl_note_block b ON b.subtopic_id = s.subtopic_id AND s.note_prepared_at IS NOT NULL
                 LEFT JOIN tbl_note_block_evidence e ON e.block_id = b.block_id
+                    AND e.evidence_excerpt ~ '[^[:space:]]'
                 LEFT JOIN tbl_source_locator l ON l.locator_id = e.locator_id AND l.source_id = m.source_id
                 WHERE m.material_id = :documentId AND m.member_id = :memberId
                   AND m.removed_at IS NULL AND NOT m.quota_locked
