@@ -63,6 +63,12 @@ app:
     connect-timeout: 5s
     # 동기 호출(채팅 답변, 주관식 채점) 응답 대기 시간
     read-timeout: 60s
+    # 개념 분석 결과 조회 응답 대기 시간
+    concept-graph-read-timeout: 10s
+
+  curriculum:
+    # 실패 후 1·2·3번째 재시도까지 기다리는 시간
+    retry-delays: 10s,30s,60s
 
   # 요청을 허용할 화면(React) 주소. 쉼표로 여러 개, 끝에 / 붙이지 않음
   cors:
