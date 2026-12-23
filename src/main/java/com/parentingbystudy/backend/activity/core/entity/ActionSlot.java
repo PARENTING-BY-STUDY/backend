@@ -52,6 +52,18 @@ public class ActionSlot {
         this.status = ActionSlotStatus.COMPLETED;
     }
 
+    // 채점형 퀴즈 시작 시 실제 출제 소주제와 시작 상태를 기록한다. (ACT-API-002)
+    public void startQuiz(long subtopicId, short initialStress, long startEmotionId) {
+        if (status != ActionSlotStatus.NOT_STARTED) {
+            throw new IllegalStateException("시작 전 행동칸만 시작할 수 있습니다.");
+        }
+
+        this.subtopicId = subtopicId;
+        this.initialStress = initialStress;
+        this.startEmotionId = startEmotionId;
+        this.status = ActionSlotStatus.IN_PROGRESS;
+    }
+
     public ActionSlot(Long monthPlanId, short slotNo,
                       ActivityType activityType, Long progressId) {
         this.monthPlanId = monthPlanId;
