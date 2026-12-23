@@ -83,7 +83,9 @@ class ConceptGraphClientTest {
             "401, INTERNAL_SERVER_ERROR",
             "404, DOCUMENT_NOT_FOUND",
             "500, INTERNAL_SERVER_ERROR",
-            "503, AI_SERVICE_UNAVAILABLE"
+            "502, AI_SERVICE_UNAVAILABLE",
+            "503, AI_SERVICE_UNAVAILABLE",
+            "504, AI_SERVICE_UNAVAILABLE"
     })
     void convertsErrorStatus(int status, ErrorCode expected) {
         respond(status, "{}");

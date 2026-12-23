@@ -72,7 +72,8 @@ public class ConceptGraphClient {
     private static ErrorCode toErrorCode(int status) {
         return switch (status) {
             case 404 -> ErrorCode.DOCUMENT_NOT_FOUND;
-            case 503 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
+            // 502·504는 AI 서버 앞의 프록시가 보내는 일시적 장애
+            case 502, 503, 504 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
             default -> ErrorCode.INTERNAL_SERVER_ERROR;
         };
     }
