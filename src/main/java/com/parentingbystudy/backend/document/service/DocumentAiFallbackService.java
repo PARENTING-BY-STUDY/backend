@@ -76,18 +76,25 @@ public class DocumentAiFallbackService {
         int index = STAGES.indexOf(attempt.getStageCode());
 
         boolean failed = attempt.getStatusCode() == SourceProcessingStatus.FAILED;
+        // 재시도할지 판단할 때 쓰는 실패 코드. 처음에는 AI 서버가 DB에 저장한 값을 쓴다.
+        String failureCode = attempt.getFailureCode();
         if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
             // 문항별 재생성은 AI-API-003에서 끝낸다. 여기서는 저장된 결과로 실제 편성 가능 여부만 확인한다.
             var reason = findValidationFailure(sourceId);
             if (reason.isPresent()) {
-                fallback.recordValidationFailure(attemptId, ErrorCode.AI_INPUT_UNPROCESSABLE.name(), reason.get());
+                // AI는 완료라고 했지만 결과가 기준에 못 미쳐 실패로 바꾼다.
+                // 이 저장은 DB만 바꾸고, 위에서 읽어 둔 attempt의 실패 코드는 null로 남는다.
+                // 그래서 DB에 저장한 코드를 failureCode에도 담아 아래 재시도 판단에 같은 값을 쓴다.
+                failureCode = ErrorCode.AI_INPUT_UNPROCESSABLE.name();
+                fallback.recordValidationFailure(attemptId, failureCode, reason.get());
                 failed = true;
             }
         }
 
         if (failed) {
+            // 다시 해도 결과가 같은 실패면 새 시도를 등록하지 않고 여기서 끝낸다.
             // 바로 최종 실패해도 회원의 수동 재시도(DOC-API-003)는 가능하다.
-            if (!isRetryable(attempt.getStageCode(), attempt.getFailureCode())) {
+            if (!isRetryable(attempt.getStageCode(), failureCode)) {
                 return Optional.of(SourceProcessingStatus.FAILED);
             }
             // 원본·단계별 최초 시도 이후 자동 재시도는 최대 3회다. 소진 후 DOC-API-003의
@@ -105,6 +112,7 @@ public class DocumentAiFallbackService {
         return Optional.of(SourceProcessingStatus.PENDING);
     }
 
+    // 자동으로 다시 시도할 실패면 true, 바로 최종 실패로 끝낼 실패면 false를 돌려준다.
     private static boolean isRetryable(SourceProcessingStage stage, String failureCode) {
         // 콘텐츠 생성의 422에는 AI 결과가 기준에 못 미친 경우도 있어 다시 만들면 성공할 수 있다.
         // 그 앞 단계의 422는 청크나 개념이 없는 자료라 결과가 같다.
