@@ -8,6 +8,7 @@ import com.parentingbystudy.backend.document.repository.SourceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -80,6 +81,54 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals("실패 사유", latest().getFailureReason());
         assertNotNull(latest().getAppliedAt());
         assertEquals(5, countAttempts());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "INDEXING,AI_INPUT_UNPROCESSABLE", "CONCEPT_EXTRACTION,AI_INPUT_UNPROCESSABLE",
+            "INDEXING,DOCUMENT_NOT_FOUND", "INDEXING,INVALID_INPUT", "INDEXING,SERVICE_AUTH_FAILED",
+            "INDEXING,ACCESS_DENIED", "INDEXING,INTERNAL_SERVER_ERROR",
+            "CONTENT_GENERATION,INTERNAL_SERVER_ERROR"
+    })
+    void permanentFailureFinishesWithoutAutomaticRetry(String stage, String code) {
+        long id = startStage(stage);
+        int before = countAttempts();
+        fail(id, code);
+        assertEquals(Optional.of(FAILED), service.applyResult(id));
+        assertTrue(service.applyResult(id).isEmpty());
+        assertEquals(before, countAttempts());
+        assertEquals(code, latest().getFailureCode());
+        assertNotNull(latest().getAppliedAt());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "INDEXING,AI_SERVICE_UNAVAILABLE", "CONCEPT_EXTRACTION,AI_SERVICE_UNAVAILABLE",
+            "CONTENT_GENERATION,AI_SERVICE_UNAVAILABLE", "CONTENT_GENERATION,AI_INPUT_UNPROCESSABLE",
+            "INDEXING,UNKNOWN_CODE"
+    })
+    void recoverableFailureRetriesUpToThreeTimes(String stage, String code) {
+        long id = startStage(stage);
+        for (int number = 1; number <= 4; number++) {
+            assertEquals(number, latest().getAttemptNo());
+            fail(id, code);
+            assertEquals(Optional.of(number == 4 ? FAILED : PENDING), service.applyResult(id));
+            id = latest().getSourceAttemptId();
+        }
+        assertEquals(stage, latest().getStageCode().name());
+        assertEquals(4, latest().getAttemptNo());
+    }
+
+    @Test
+    void manualRetryCanContinueAfterPermanentFailure() {
+        fail(indexingId, "DOCUMENT_NOT_FOUND");
+        assertEquals(Optional.of(FAILED), service.applyResult(indexingId));
+        // DOC-API-003이 새 대기 행을 등록하는 상황을 재현한다.
+        long manual = attempts.save(SourceProcessingAttempt.pendingIndexing(source, 2, Instant.now()))
+                .getSourceAttemptId();
+        finish(manual, "COMPLETED");
+        assertEquals(Optional.of(PENDING), service.applyResult(manual));
+        assertEquals("CONCEPT_EXTRACTION", latest().getStageCode().name());
     }
 
     @Test
@@ -191,6 +240,15 @@ class DocumentAiFallbackIntegrationTest {
         return generation.getSourceAttemptId();
     }
 
+    private long startStage(String stage) {
+        while (!latest().getStageCode().name().equals(stage)) {
+            long id = latest().getSourceAttemptId();
+            finish(id, "COMPLETED");
+            service.applyResult(id);
+        }
+        return latest().getSourceAttemptId();
+    }
+
     private record Topic(long id, long block, long locator) {
     }
 
@@ -274,6 +332,11 @@ class DocumentAiFallbackIntegrationTest {
                 UPDATE tbl_source_processing_attempt SET status_code = ?, finished_at = clock_timestamp(),
                     failure_reason = ? WHERE source_attempt_id = ?
                 """, status, status.equals("FAILED") ? "실패 사유" : null, id);
+    }
+
+    private void fail(long id, String code) {
+        finish(id, "FAILED");
+        jdbc.update("UPDATE tbl_source_processing_attempt SET failure_code = ? WHERE source_attempt_id = ?", code, id);
     }
 
     private SourceProcessingAttempt latest() {
