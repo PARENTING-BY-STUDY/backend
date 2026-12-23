@@ -16,6 +16,7 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
@@ -158,6 +159,13 @@ public class DaughterService {
         } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.DEBUG_VALUE_OUT_OF_RANGE);
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markRunaway(long gameId) {
+        Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));
+        daughter.markRunaway();
     }
 
     private void validateBirthday(DaughterCreateRequest request) {
