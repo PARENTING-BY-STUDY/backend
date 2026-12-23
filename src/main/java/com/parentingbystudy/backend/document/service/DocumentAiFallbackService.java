@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 @Service
@@ -28,6 +29,12 @@ public class DocumentAiFallbackService {
             SourceProcessingStage.CONTENT_GENERATION
     );
     private static final int MAX_RETRIES = 3;
+    // 같은 요청을 다시 보내도 결과가 같은 실패. 자동 재시도 없이 바로 최종 실패로 처리한다. (DOC-009)
+    private static final Set<String> NON_RETRYABLE_CODES = Set.of(
+            ErrorCode.INVALID_INPUT.name(), ErrorCode.SERVICE_AUTH_FAILED.name(),
+            ErrorCode.ACCESS_DENIED.name(), ErrorCode.DOCUMENT_NOT_FOUND.name(),
+            ErrorCode.INTERNAL_SERVER_ERROR.name()
+    );
 
     private final SourceProcessingAttemptRepository attempts;
     private final DocumentAiFallbackRepository fallback;
@@ -79,6 +86,10 @@ public class DocumentAiFallbackService {
         }
 
         if (failed) {
+            // 바로 최종 실패해도 회원의 수동 재시도(DOC-API-003)는 가능하다.
+            if (!isRetryable(attempt.getStageCode(), attempt.getFailureCode())) {
+                return Optional.of(SourceProcessingStatus.FAILED);
+            }
             // 원본·단계별 최초 시도 이후 자동 재시도는 최대 3회다. 소진 후 DOC-API-003의
             // 수동 요청은 한 번만 실행하며, 실패해도 자동 재시도 횟수를 초기화하지 않는다.
             if (fallback.countStageAttempts(sourceId, attempt.getStageCode().name()) > maxRetries) {
@@ -92,6 +103,16 @@ public class DocumentAiFallbackService {
             fallback.enqueue(sourceId, STAGES.get(index + 1).name(), now);
         }
         return Optional.of(SourceProcessingStatus.PENDING);
+    }
+
+    private static boolean isRetryable(SourceProcessingStage stage, String failureCode) {
+        // 콘텐츠 생성의 422에는 AI 결과가 기준에 못 미친 경우도 있어 다시 만들면 성공할 수 있다.
+        // 그 앞 단계의 422는 청크나 개념이 없는 자료라 결과가 같다.
+        if (ErrorCode.AI_INPUT_UNPROCESSABLE.name().equals(failureCode)) {
+            return stage == SourceProcessingStage.CONTENT_GENERATION;
+        }
+        // 코드가 없거나 목록에 없는 실패는 일시적인 장애일 수 있어 최대 횟수 안에서 재시도한다.
+        return failureCode == null || !NON_RETRYABLE_CODES.contains(failureCode);
     }
 
     private Optional<String> findValidationFailure(long sourceId) {
