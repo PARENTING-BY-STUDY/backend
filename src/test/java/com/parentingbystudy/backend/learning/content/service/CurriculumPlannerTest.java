@@ -168,6 +168,37 @@ class CurriculumPlannerTest {
         assertThat(plan(List.of(emptyUnit), NO_PREREQUISITES, NO_CANDIDATES)).isEmpty();
     }
 
+    // 15. 순환 밖 항목은 선행 관계대로: 순환(유전 → 세포 → 진화 → 유전)이 머리말보다 먼저
+    @Test
+    void ordersCycleAsOneGroup() {
+        List<Unit> units = List.of(
+                unit("머리말", "x1", "x2"), unit("유전", "a", "a2"), unit("진화", "b", "b2"), unit("세포", "c", "c2"));
+        List<Prerequisite> prerequisites = List.of(
+                new Prerequisite("a", "c"), new Prerequisite("c", "b"), new Prerequisite("b", "a"),
+                new Prerequisite("a", "x1"));
+
+        assertThat(plan(units, prerequisites, NO_CANDIDATES))
+                .extracting(Subtopic::title)
+                .containsExactly("유전", "진화", "세포", "머리말");
+    }
+
+    // 16. 소주제 사이에서 풀 수 없는 선행 관계(a → c → b): 순서는 원문대로, 위반으로 반환
+    @Test
+    void findsViolatedPrerequisites() {
+        List<Unit> units = List.of(unit("세포", "a", "b"), unit("유전", "c", "d"));
+        List<Prerequisite> prerequisites = List.of(new Prerequisite("a", "c"), new Prerequisite("c", "b"));
+        List<Concept> concepts = units.stream()
+                .flatMap(unit -> unit.conceptKeys().stream())
+                .map(key -> new Concept(key, key + " 이름"))
+                .toList();
+
+        CurriculumPlan plan = CurriculumPlanner.plan(new CurriculumSource(concepts, prerequisites, units, NO_CANDIDATES));
+
+        assertThat(plan.subtopics()).containsExactly(subtopic("세포", "a", "b"), subtopic("유전", "c", "d"));
+        assertThat(CurriculumPlanner.findViolations(plan, prerequisites))
+                .containsExactly(new Prerequisite("c", "b"));
+    }
+
     // 단원에 든 개념으로 개념 목록을 만들어 실행 (개념 이름: "키 이름")
     private static List<Subtopic> plan(List<Unit> units, List<Prerequisite> prerequisites,
                                        List<Candidate> candidates) {
