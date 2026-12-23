@@ -103,20 +103,77 @@ final class CurriculumPlanner {
         return result;
     }
 
-    // 먼저 배울 것이 앞에 오게 정렬. 정할 수 없거나 순환하면 원래 순서 유지
+    // 선행 관계대로 정렬. 순환하는 항목은 원문 순서로 붙여 둔다.
     private static <T> List<T> sort(List<T> items, BiPredicate<T, T> comesBefore) {
-        List<T> remaining = new ArrayList<>(items);
+        List<List<T>> remaining = groupCycles(items, comesBefore);
         List<T> sorted = new ArrayList<>();
         while (!remaining.isEmpty()) {
-            T next = remaining.stream()
-                    .filter(item -> remaining.stream()
-                            .noneMatch(other -> other != item && comesBefore.test(other, item)))
-                    .findFirst()
-                    .orElse(remaining.getFirst());
-            sorted.add(next);
-            remaining.remove(next);
+            // 순환을 한 그룹으로 묶었기에 앞에 올 그룹이 항상 있다.
+            int next = 0;
+            while (hasBefore(remaining, next, comesBefore)) {
+                next++;
+            }
+            sorted.addAll(remaining.remove(next));
         }
         return sorted;
+    }
+
+    // 순환하는 항목을 한 그룹으로 묶음. 나머지는 혼자 한 그룹
+    // (ex: [X, A, B, C] → [X], [A, B, C])
+    private static <T> List<List<T>> groupCycles(List<T> items, BiPredicate<T, T> comesBefore) {
+        int size = items.size();
+        // reaches[from][to]: from을 to보다 먼저 배워야 할 시 true
+        boolean[][] reaches = new boolean[size][size];
+        for (int from = 0; from < size; from++) {
+            for (int to = 0; to < size; to++) {
+                reaches[from][to] = from != to && comesBefore.test(items.get(from), items.get(to));
+            }
+        }
+        // a → b, b → c면 a → c (거쳐서 닿는 것까지 표시)
+        for (int via = 0; via < size; via++) {
+            for (int from = 0; from < size; from++) {
+                for (int to = 0; to < size; to++) {
+                    reaches[from][to] |= reaches[from][via] && reaches[via][to];
+                }
+            }
+        }
+
+        List<List<T>> groups = new ArrayList<>();
+        boolean[] grouped = new boolean[size];
+        for (int first = 0; first < size; first++) {
+            if (grouped[first]) {
+                continue;
+            }
+            // 서로 닿으면 같은 순환. 원문 순서대로 담음
+            List<T> group = new ArrayList<>();
+            for (int other = first; other < size; other++) {
+                if (other == first || (reaches[first][other] && reaches[other][first])) {
+                    group.add(items.get(other));
+                    grouped[other] = true;
+                }
+            }
+            groups.add(group);
+        }
+        return groups;
+    }
+    // 이 그룹 앞에 와야 할 그룹이 남아 있으면 true
+    private static <T> boolean hasBefore(List<List<T>> groups, int index, BiPredicate<T, T> comesBefore) {
+        List<T> target = groups.get(index);
+        return groups.stream()
+                .filter(group -> group != target)
+                .anyMatch(group -> group.stream()
+                        .anyMatch(before -> target.stream().anyMatch(after -> comesBefore.test(before, after))));
+    }
+
+    // 먼저 배울 개념이 뒤에 놓인 선행 관계를 찾음 (경고 로그용)
+    static List<Prerequisite> findViolations(CurriculumPlan plan, List<Prerequisite> prerequisites) {
+        List<String> order = plan.subtopics().stream()
+                .flatMap(subtopic -> subtopic.conceptKeys().stream())
+                .toList();
+        return prerequisites.stream()
+                .filter(link -> order.contains(link.beforeKey()) && order.contains(link.afterKey()))
+                .filter(link -> order.indexOf(link.beforeKey()) > order.indexOf(link.afterKey()))
+                .toList();
     }
 
     private static boolean isLinked(List<String> before, List<String> after, Set<Prerequisite> prerequisites) {
