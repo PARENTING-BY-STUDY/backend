@@ -125,6 +125,23 @@ public class Daughter {
         this.currentGameMonth = FIRST_GAME_MONTH;
     }
 
+    // 1~11월에서 다음 달로 전환하며 가출 상태도 유지한다. (SCH-API-002, REL-API-006)
+    public void advanceToNextMonth(int expectedYear, int expectedMonth) {
+        if (expectedYear < FIRST_GAME_YEAR || expectedYear > FINAL_GAME_YEAR
+                || expectedMonth < FIRST_GAME_MONTH || expectedMonth >= FINAL_GAME_MONTH) {
+            throw new IllegalArgumentException("월간 전환은 1~6년 차의 1~11월에서만 가능합니다.");
+        }
+
+        // 이전 월의 중복 전환과 종료된 육성 회차의 변경을 방지한다.
+        if (currentGameYear != expectedYear
+                || currentGameMonth != expectedMonth
+                || lifecycleState == DaughterLifecycleState.ENDED) {
+            throw new IllegalStateException("현재 육성 상태에서는 월을 전환할 수 없습니다.");
+        }
+
+        this.currentGameMonth = (short) (expectedMonth + 1);
+    }
+
     public int getAppearanceStage() {
         return (currentGameYear - 1) / YEARS_PER_APPEARANCE_STAGE + 1;
     }
