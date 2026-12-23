@@ -1,22 +1,77 @@
 package com.parentingbystudy.backend.document.service;
 
 import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
+import com.parentingbystudy.backend.document.entity.SourceProcessingStage;
+import com.parentingbystudy.backend.document.entity.SourceProcessingStatus;
+import com.parentingbystudy.backend.document.repository.DocumentAiFallbackRepository;
 import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 
-// 커리큘럼 시도의 성공·실패를 기록하고 다음 단계로 넘긴다. (DOC-API-013)
-// 소주제 저장과 한 트랜잭션으로 묶는다.
+// 커리큘럼 작업의 시작·완료·실패를 기록한다. (DOC-API-013)
 @Service
-@RequiredArgsConstructor
 public class CurriculumAttemptService {
 
     private final SourceProcessingAttemptRepository attempts;
+    private final DocumentAiFallbackRepository fallback;
     private final DocumentAiFallbackService fallbackService;
     private final Clock clock;
+    // 실패 후 다시 실행하기까지 기다리는 시간 (1·2·3번째 재시도 순)
+    private final List<Duration> retryDelays;
+
+    public CurriculumAttemptService(SourceProcessingAttemptRepository attempts,
+                                    DocumentAiFallbackRepository fallback,
+                                    DocumentAiFallbackService fallbackService, Clock clock,
+                                    @Value("${app.curriculum.retry-delays}") List<Duration> retryDelays) {
+        this.attempts = attempts;
+        this.fallback = fallback;
+        this.fallbackService = fallbackService;
+        this.clock = clock;
+        this.retryDelays = List.copyOf(retryDelays);
+    }
+
+    // 지금 실행할 수 있는 커리큘럼 작업 ID 목록 (먼저 등록된 순)
+    @Transactional(readOnly = true)
+    public List<Long> findRunnableIds() {
+        Instant now = clock.instant();
+        return attempts.findByStageCodeAndStatusCodeOrderBySourceAttemptId(
+                        SourceProcessingStage.CURRICULUM, SourceProcessingStatus.PENDING).stream()
+                .filter(attempt -> isRunnable(attempt, now))
+                .map(SourceProcessingAttempt::getSourceAttemptId)
+                .toList();
+    }
+
+    // 1~3번째 재시도만 정해진 시간을 기다리고, 그 밖에는 바로 실행한다.
+    private boolean isRunnable(SourceProcessingAttempt attempt, Instant now) {
+        int retryCount = attempt.getAttemptNo() - 1;
+        if (retryCount == 0 || retryCount > retryDelays.size()) {
+            return true;
+        }
+
+        Instant runnableAt = attempt.getStartedAt().plus(retryDelays.get(retryCount - 1));
+        return !now.isBefore(runnableAt);
+    }
+
+    // 작업을 처리 중으로 바꾸고 자료 ID를 반환한다. 이미 시작된 작업이면 빈 값을 반환한다.
+    @Transactional
+    public Optional<Long> start(long attemptId) {
+        // 여러 서버가 동시에 시작하지 못하도록 먼저 잠근다.
+        Long sourceId = fallback.lockSourceForAttempt(attemptId);
+        SourceProcessingAttempt attempt = find(attemptId);
+        if (attempt.getStatusCode() != SourceProcessingStatus.PENDING) {
+            return Optional.empty();
+        }
+
+        attempt.startProcessing();
+        return Optional.of(sourceId);
+    }
 
     // 소주제를 저장할 자료 ID
     @Transactional(readOnly = true)

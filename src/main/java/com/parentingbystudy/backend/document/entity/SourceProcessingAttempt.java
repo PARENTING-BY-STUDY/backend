@@ -144,11 +144,12 @@ public class SourceProcessingAttempt {
         );
     }
 
-    // AI 호출 전에 대기 중인 색인 시도의 상태만 변경한다.
+    // 대기 중인 색인·커리큘럼만 시작해 중복 실행을 막는다. (DOC-API-013)
     public void startProcessing() {
-        if (stageCode != SourceProcessingStage.INDEXING
-                || statusCode != SourceProcessingStatus.PENDING) {
-            throw new IllegalStateException("대기 중인 색인 시도만 처리 중으로 전환할 수 있습니다.");
+        boolean startable = stageCode == SourceProcessingStage.INDEXING
+                || stageCode == SourceProcessingStage.CURRICULUM;
+        if (!startable || statusCode != SourceProcessingStatus.PENDING) {
+            throw new IllegalStateException("대기 중인 색인·커리큘럼 시도만 처리 중으로 전환할 수 있습니다.");
         }
 
         this.statusCode = SourceProcessingStatus.PROCESSING;
