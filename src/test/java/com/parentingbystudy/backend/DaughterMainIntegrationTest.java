@@ -46,8 +46,8 @@ class DaughterMainIntegrationTest {
         jdbc.update("UPDATE tbl_member SET gold_balance = 3200, subtopic_auto_enabled = TRUE WHERE member_id = ?",
                 MEMBER_ID);
         jdbc.update("""
-                INSERT INTO tbl_emotion_assessment(daughter_id, emotion_code, assessed_at)
-                VALUES (?, 'ANGRY', CURRENT_TIMESTAMP + INTERVAL '1 second')
+                INSERT INTO tbl_emotion_assessment(daughter_id, emotion_code, assessed_at, game_year, game_month)
+                VALUES (?, 'ANGRY', CURRENT_TIMESTAMP + INTERVAL '1 second', 1, 1)
                 """, GAME_ID);
 
         main(MEMBER_ID, GAME_ID)

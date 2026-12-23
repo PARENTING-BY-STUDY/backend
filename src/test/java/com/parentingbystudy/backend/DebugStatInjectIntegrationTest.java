@@ -68,7 +68,7 @@ class DebugStatInjectIntegrationTest {
 
     @Test
     void injectsFinalValuesAndRecordsOneFullSnapshotWithoutJudgment() throws Exception {
-        jdbc.update("INSERT INTO tbl_emotion_assessment (daughter_id, emotion_code) VALUES (11, 'NEUTRAL')");
+        jdbc.update("INSERT INTO tbl_emotion_assessment (daughter_id, emotion_code, game_year, game_month) VALUES (11, 'NEUTRAL', 1, 1)");
         long slotId = createRestSlot("COMPLETED");
         jdbc.update("INSERT INTO tbl_action_result (slot_id, knowledge_delta, stress_delta) VALUES (?, 2, -10)", slotId);
         UUID key = UUID.randomUUID();

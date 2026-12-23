@@ -101,6 +101,10 @@ class DaughterCreateIntegrationTest {
                 String.class, Long.parseLong(gameId))).containsExactly("NEUTRAL");
         assertThat(jdbc.queryForObject("SELECT assessed_at FROM tbl_emotion_assessment WHERE daughter_id = ?",
                 java.time.OffsetDateTime.class, Long.parseLong(gameId)).toInstant()).isEqualTo(NOW);
+        assertThat(jdbc.queryForObject("SELECT game_year FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                Integer.class, Long.parseLong(gameId))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT game_month FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                Integer.class, Long.parseLong(gameId))).isEqualTo(1);
         assertThat(gold(101L)).isEqualTo(345);
         assertThat(activeDaughters(101L)).isEqualTo(1);
     }
