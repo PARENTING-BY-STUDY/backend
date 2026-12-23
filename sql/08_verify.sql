@@ -161,8 +161,15 @@ BEGIN
     IF (SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND left(table_name,4)='tbl_') <> 71 THEN
         RAISE EXCEPTION '최신 ERD 기준 71개 게임 테이블이 필요합니다';
     END IF;
-    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND left(table_name,4)='tbl_') <> 398 THEN
-        RAISE EXCEPTION '최신 ERD 기준 398개 컬럼이 필요합니다';
+    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND left(table_name,4)='tbl_') <> 400 THEN
+        RAISE EXCEPTION '최신 ERD 기준 400개 컬럼이 필요합니다';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM tbl_emotion_assessment
+        WHERE game_year IS NULL OR game_year NOT BETWEEN 1 AND 6
+           OR game_month IS NULL OR game_month NOT BETWEEN 1 AND 12
+    ) THEN
+        RAISE EXCEPTION '감정 판정 당시 게임 연차·월 누락 또는 범위 오류';
     END IF;
     IF (SELECT count(*) FROM tbl_ending_catalog)<>10 OR (SELECT count(*) FROM tbl_festival_opponent)<>7 OR (SELECT count(*) FROM tbl_festival_rank_rule)<>4 THEN
         RAISE EXCEPTION '기본 엔딩·상대·등급 데이터 누락';

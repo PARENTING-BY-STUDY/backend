@@ -9,7 +9,7 @@
 | Java | 21 |
 | Spring Boot | 4.1.3 |
 | PostgreSQL | pgvector/pgvector:pg17 |
-| 스키마 | Flyway V1~V3, 게임 테이블 71개, 컬럼 398개 |
+| 스키마 | Flyway V1~V4, 게임 테이블 71개, 컬럼 400개 |
 | DB 접속 | localhost:5432 |
 | DB 이름 | parenting_by_study |
 | DB 소유자 및 프로젝트 접속 계정 | pbs_team |
@@ -26,7 +26,7 @@ Docker Desktop을 실행하고 Terminal에서 `docker version`과 `docker compos
 | `sql/00_create_database.sql` | 관리자 계정으로 프로젝트 역할·DB 생성 |
 | `sql/00_setup_extensions.sql` | 관리자 계정으로 vector 사전 설치 |
 | `sql/00_setup_local.sql` | 개인 로컬 DB 초기화 허용 표시 등록 |
-| `src/main/resources/db/migration/V1~V3` | Flyway가 스키마·제약조건·인덱스 적용 |
+| `src/main/resources/db/migration/V1~V4` | Flyway가 스키마·제약조건·인덱스 적용 |
 | `sql/reset_all.sql` | 9개 테스트 계정 및 더미데이터 초기화 |
 | `sql/08_verify.sql` | 더미데이터 검증 |
 
@@ -97,7 +97,7 @@ IntelliJ에서 Run → Edit Configurations → BackendApplication을 선택하�
 
 DB 환경 변수는 IntelliJ 실행 설정이나 Terminal 세션으로 전달합니다. IntelliJ 환경 변수는 별도의 Terminal에 자동 전달되지 않습니다.
 
-서버를 실행하면 Flyway V1~V3가 테이블, 제약조건 및 인덱스를 생성합니다. Hibernate는 스키마를 검증합니다. 서버 상태는 http://localhost:8080/actuator/health 에서 확인합니다. TestBackendApplication의 bootTestRun은 Testcontainers를 사용하는 별도 진입점입니다.
+서버를 실행하면 Flyway V1~V4가 테이블, 제약조건 및 인덱스를 생성합니다. Hibernate는 스키마를 검증합니다. 서버 상태는 http://localhost:8080/actuator/health 에서 확인합니다. TestBackendApplication의 bootTestRun은 Testcontainers를 사용하는 별도 진입점입니다.
 
 ## 7. 스키마 검증
 
@@ -123,7 +123,7 @@ WHERE extname IN ('vector', 'btree_gist', 'pgcrypto')
 ORDER BY extname;
 ```
 
-신규 DB의 기대 결과는 V1~V3 성공 및 실행 계정 pbs_team, pbs_team 소유 게임 테이블 71개, 컬럼 398개입니다. vector 소유자는 postgres이고 btree_gist 및 pgcrypto 소유자는 pbs_team입니다. Flyway 이력 테이블은 게임 테이블 개수에서 제외합니다.
+신규 DB의 기대 결과는 V1~V4 성공 및 실행 계정 pbs_team, pbs_team 소유 게임 테이블 71개, 컬럼 400개입니다. vector 소유자는 postgres이고 btree_gist 및 pgcrypto 소유자는 pbs_team입니다. Flyway 이력 테이블은 게임 테이블 개수에서 제외합니다.
 
 ## 8. 더미데이터 삽입 및 초기화
 
@@ -147,7 +147,7 @@ SELECT COUNT(*) AS ending_count FROM public.tbl_ending_catalog;
 SELECT COUNT(*) AS opponent_count FROM public.tbl_festival_opponent;
 ```
 
-기본 상황 선택값의 기대 결과는 회원 9명, 엔딩 10종, 상대 후보 7명입니다. 초기화 후에도 Flyway V1~V3 이력이 보존되어야 합니다. 자세한 행 수 기준은 [테이블별 데이터 검증표](sql/테이블별_데이터_검증표.md)를 참고합니다.
+기본 상황 선택값의 기대 결과는 회원 9명, 엔딩 10종, 상대 후보 7명입니다. 초기화 후에도 Flyway V1~V4 이력이 보존되어야 합니다. 자세한 행 수 기준은 [테이블별 데이터 검증표](sql/테이블별_데이터_검증표.md)를 참고합니다.
 
 ## 10. 팀 개발 시 주의할 점
 
