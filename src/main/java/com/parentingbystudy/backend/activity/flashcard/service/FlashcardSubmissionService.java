@@ -99,7 +99,8 @@ public class FlashcardSubmissionService {
         int knowledgeDelta = applyFirstReward(memberId, gameId, slot);
         repository.saveResult(slotId, knowledgeDelta, now);
         // 6. 행동칸을 완료로 바꾼다.
-        // 월간 진행과 소주제 자동 전환은 여기서 처리하지 않는다. (SCH-API-002)
+        // TODO: 월간 진행 전환과 소주제 자동 전환이 구현되면 완료 직후 같은 트랜잭션에서 연결한다.
+        //  소주제 넘김 자격(같은 소주제 3칸 사용 등)은 다음 소주제로 넘기기와 같은 기준을 쓴다. (SCH-API-002, SCH-API-004)
         if (repository.completeSlot(slotId) != 1) {
             throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         }

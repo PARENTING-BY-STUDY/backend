@@ -13,11 +13,13 @@ public class FlashcardBoxSaveRepository {
 
     private final JdbcClient jdbcClient;
 
-    // 보관함이 비어 있어도 같은 회원의 저장이 겹치지 않도록 회원 행을 잠근다. (ERD 40)
+    // 같은 회원의 보관함 저장을 한 건씩 처리해 50장 한도와 중복 확인이 어긋나지 않게 한다. (ERD 40)
+    // 회원 행 대신 보관함 전용 잠금 키를 사용해 회원 행을 잠그는 다른 기능과 교착될 여지를 줄인다.
+    // 잠금은 트랜잭션이 끝나면 자동으로 풀린다.
     public void lockBox(long memberId) {
-        jdbcClient.sql("SELECT member_id FROM tbl_member WHERE member_id = :memberId FOR UPDATE")
-                .param("memberId", memberId)
-                .query(Long.class)
+        jdbcClient.sql("SELECT CAST(pg_advisory_xact_lock(hashtextextended(:lockKey, 0)) AS text)")
+                .param("lockKey", "flashcard-box:" + memberId)
+                .query(String.class)
                 .single();
     }
 

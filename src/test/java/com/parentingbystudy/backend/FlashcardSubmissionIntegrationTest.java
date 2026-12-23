@@ -1,6 +1,7 @@
 package com.parentingbystudy.backend;
 
 import com.parentingbystudy.backend.auth.service.SessionService;
+import com.parentingbystudy.backend.learning.content.service.FlashcardBoxSaveService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,9 +17,13 @@ import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +48,12 @@ class FlashcardSubmissionIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private FlashcardBoxSaveService boxSaveService;
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     private String token;
 
@@ -115,16 +126,7 @@ class FlashcardSubmissionIntegrationTest {
 
     @Test
     void removesOldestCardsWhenBoxExceedsFifty() throws Exception {
-        // 카드 49장(101~149번)을 오래된 순서로 미리 보관한다.
-        jdbc.update("""
-                INSERT INTO tbl_flashcard(card_id, subtopic_id, term, meaning, locator_id)
-                SELECT n, 52, '용어' || n, '뜻', 55 FROM generate_series(101, 149) n
-                """);
-        jdbc.update("""
-                INSERT INTO tbl_saved_flashcard(member_id, card_id, subject_label_at_save, saved_at)
-                SELECT 1, n, '데이터베이스', TIMESTAMPTZ '2026-01-01T00:00:00Z' + n * INTERVAL '1 minute'
-                FROM generate_series(101, 149) n
-                """);
+        fillBoxWithFortyNineCards();
 
         submit(81, key(), cards("SAVE", "SAVE", "SAVE")).andExpect(status().isOk());
 
@@ -132,6 +134,33 @@ class FlashcardSubmissionIntegrationTest {
         assertThat(number("SELECT count(*) FROM tbl_saved_flashcard")).isEqualTo(50);
         assertThat(number("SELECT count(*) FROM tbl_saved_flashcard WHERE card_id IN (101, 102)")).isZero();
         assertThat(number("SELECT count(*) FROM tbl_saved_flashcard WHERE card_id IN (61, 62, 63, 103)")).isEqualTo(4);
+    }
+
+    @Test
+    void concurrentSavesNeverExceedFiftyCards() throws Exception {
+        // 49장이 있는 보관함에 두 요청이 동시에 3장씩 보관하는 상황을 만든다.
+        fillBoxWithFortyNineCards();
+        CountDownLatch firstSaved = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> transaction.executeWithoutResult(status -> {
+                boxSaveService.saveCards(1, "데이터베이스", List.of(61L, 62L, 63L), Instant.now());
+                firstSaved.countDown();
+                // 커밋을 잠시 늦춰 두 번째 요청이 그 사이에 들어오게 한다.
+                sleep(700);
+            }));
+            var second = executor.submit(() -> {
+                firstSaved.await();
+                transaction.executeWithoutResult(status ->
+                        boxSaveService.saveCards(1, "데이터베이스", List.of(65L, 66L, 67L), Instant.now()));
+                return null;
+            });
+            first.get();
+            second.get();
+        }
+
+        // 잠금이 없으면 두 번째 요청이 첫 번째 저장을 보지 못해 50장을 넘는다.
+        assertThat(number("SELECT count(*) FROM tbl_saved_flashcard")).isEqualTo(50);
+        assertThat(number("SELECT count(*) FROM tbl_saved_flashcard WHERE card_id BETWEEN 61 AND 67")).isEqualTo(6);
     }
 
     @ParameterizedTest
@@ -197,6 +226,27 @@ class FlashcardSubmissionIntegrationTest {
             assertThat(new int[]{first.get(), second.get()}).containsExactlyInAnyOrder(200, 409);
         }
         assertThat(knowledge()).isEqualTo(1);
+    }
+
+    // 카드 49장(101-149번)을 오래된 순서로 미리 보관한다.
+    private void fillBoxWithFortyNineCards() {
+        jdbc.update("""
+                INSERT INTO tbl_flashcard(card_id, subtopic_id, term, meaning, locator_id)
+                SELECT n, 52, '용어' || n, '뜻', 55 FROM generate_series(101, 149) n
+                """);
+        jdbc.update("""
+                INSERT INTO tbl_saved_flashcard(member_id, card_id, subject_label_at_save, saved_at)
+                SELECT 1, n, '데이터베이스', TIMESTAMPTZ '2026-01-01T00:00:00Z' + n * INTERVAL '1 minute'
+                FROM generate_series(101, 149) n
+                """);
+    }
+
+    private void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void open(long slotId) throws Exception {

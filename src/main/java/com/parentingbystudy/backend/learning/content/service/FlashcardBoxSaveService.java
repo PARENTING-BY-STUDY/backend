@@ -25,7 +25,7 @@ public class FlashcardBoxSaveService {
         if (cardIds.isEmpty()) {
             return;
         }
-        // 회원 잠금 → 새 카드 저장 → 50장을 넘은 만큼 오래된 카드 제거 순서로 처리한다.
+        // 보관함 잠금 → 새 카드 저장 → 50장을 넘은 만큼 오래된 카드 제거 순서로 처리한다.
         repository.lockBox(memberId);
         cardIds.forEach(cardId -> repository.saveIfAbsent(memberId, cardId, subjectLabel, savedAt));
         repository.deleteOldestOver(memberId, FlashcardBoxService.MAX_CARDS);
