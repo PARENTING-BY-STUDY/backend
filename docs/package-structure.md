@@ -42,6 +42,7 @@ com.parentingbystudy.backend/
 ├── activity/
 │   ├── core/
 │   ├── care/
+│   ├── flashcard/
 │   └── quiz/
 ├── relationship/
 ├── festival/
@@ -82,7 +83,7 @@ com.parentingbystudy.backend/
 | `document` | `storage`, `scheduler` | 학습 자료 업로드, 저장 및 처리 상태 관리 |
 | `learning` | `content`, `progress` | 학습 콘텐츠 및 진도 관리 |
 | `schedule` | — | 월간 일정 편성 및 진행 관리 |
-| `activity` | `core`, `care`, `quiz` | 행동 처리, 휴식, 간식 및 퀴즈 |
+| `activity` | `core`, `care`, `flashcard`, `quiz` | 행동 처리, 휴식, 간식, 플래시카드 및 퀴즈 |
 | `relationship` | — | 감정, 호감도, 대화, 가출 및 복귀 |
 | `festival` | `core`, `bracket`, `content`, `play`, `result` | 수확제 진행, 대진, 콘텐츠 및 결과 관리 |
 | `ending` | — | 엔딩 조건 판정 및 결과 관리 |
