@@ -11,6 +11,7 @@ import com.parentingbystudy.backend.document.storage.SourceFileStorage;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.security.ResourceAccessRepository;
+import com.parentingbystudy.backend.learning.progress.service.SubjectProgressService;
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ public class DocumentUploadService {
     private final MemberMaterialRepository memberMaterialRepository;
     private final SourceProcessingAttemptRepository attemptRepository;
     private final ResourceAccessRepository resourceAccessRepository;
+    private final SubjectProgressService subjectProgressService;
 
     private final PdfInspector pdfInspector;
     private final ContentHasher contentHasher;
@@ -47,6 +49,7 @@ public class DocumentUploadService {
             MemberMaterialRepository memberMaterialRepository,
             SourceProcessingAttemptRepository attemptRepository,
             ResourceAccessRepository resourceAccessRepository,
+            SubjectProgressService subjectProgressService,
 
             PdfInspector pdfInspector,
             ContentHasher contentHasher,
@@ -63,6 +66,7 @@ public class DocumentUploadService {
         this.memberMaterialRepository = memberMaterialRepository;
         this.attemptRepository = attemptRepository;
         this.resourceAccessRepository = resourceAccessRepository;
+        this.subjectProgressService = subjectProgressService;
         this.pdfInspector = pdfInspector;
         this.contentHasher = contentHasher;
         this.sourceFileStorage = sourceFileStorage;
@@ -74,14 +78,14 @@ public class DocumentUploadService {
         this.paidMaxPages = paidMaxPages;
     }
 
-    //신규 PDF의 공통 원본·회원 과목·처리 시도(검사 완료·색인 대기)를 한 트랜잭션에 저장한다. (DOC-API-012)
+    // 신규 PDF 등록. 1~7을 한 트랜잭션으로 처리 (DOC-API-012, DOC-API-013)
     @Transactional
     public RegistrationResult registerNewPdf(long memberId, MultipartFile file) {
 
         String fileName = requirePdfFileName(file);
         boolean paid = resourceAccessRepository.subscriptionActive(memberId, clock.instant());
 
-        // PDF를 열기 전에 구독별 용량 한도를 적용한다.
+        // 1. 용량·쪽수 검사. PDF를 열기 전에 구독별 용량 한도를 적용한다.
         long sizeBytes = file.getSize();
 
         if (sizeBytes > (paid ? paidMaxBytes : freeMaxBytes)) {
@@ -97,6 +101,7 @@ public class DocumentUploadService {
             throw new BusinessException(ErrorCode.PDF_PAGE_LIMIT_EXCEEDED);
         }
 
+        // 2. 보유 과목 한도 검사
         String contentHash = contentHasher.hash(file);
         lockMemberUpload(memberId);
         long materialCount = memberMaterialRepository.countByMemberIdAndRemovedAtIsNull(memberId);
@@ -105,20 +110,23 @@ public class DocumentUploadService {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
         }
 
-        // 이미 등록된 원본은 파일을 쓰기 전에 신규 등록을 중단한다.
+        // 3. 중복 원본 확인·파일 저장. 이미 등록된 원본은 파일을 쓰기 전에 신규 등록을 중단한다.
         requireNewSource(contentHash);
         String storageKey = sourceFileStorage.storePdf(file, contentHash);
         // 같은 파일의 저장 잠금을 기다리는 동안 다른 회원이 원본을 등록했을 수 있다.
         requireNewSource(contentHash);
 
-        // 공통 원본은 파일 단위, 과목은 회원 단위로 저장한다.
+        // 4. 공통 원본. 공통 원본은 파일 단위, 과목은 회원 단위로 저장한다.
         Source source = sourceRepository.save(new Source(
                 contentHash, FileFormat.PDF, sizeBytes, pageCount, storageKey));
         Instant registeredAt = clock.instant();
+        // 5. 회원 과목
         MemberMaterial material = memberMaterialRepository.save(
                 new MemberMaterial(memberId, source, fileName, registeredAt));
+        // 6. 진도. 과목 추가와 함께 진도 생성 (DOC-API-013)
+        subjectProgressService.createProgress(material.getMaterialId());
 
-        // PDF 검사 완료를 반영하고 첫 색인 시도를 대기로 등록한다. (DOC-API-012)
+        // 7. 처리 시도. PDF 검사 완료를 반영하고 첫 색인 시도를 대기로 등록한다. (DOC-API-012)
         attemptRepository.saveAll(List.of(
                 SourceProcessingAttempt.completedTextExtraction(
                         source, 1, inspectionStartedAt, inspectionFinishedAt, registeredAt),

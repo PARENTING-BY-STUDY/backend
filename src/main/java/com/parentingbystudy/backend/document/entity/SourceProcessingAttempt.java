@@ -154,6 +154,44 @@ public class SourceProcessingAttempt {
         this.statusCode = SourceProcessingStatus.PROCESSING;
     }
 
+    // 커리큘럼 저장 성공을 기록한다. 반영 시각은 applyResult가 남긴다. (DOC-API-013)
+    public void complete(Instant finishedAt) {
+        requireProcessingCurriculum(finishedAt);
+
+        this.statusCode = SourceProcessingStatus.COMPLETED;
+        this.finishedAt = finishedAt;
+    }
+
+    // 커리큘럼 저장 실패를 기록한다. 실패 코드는 상태 조회와 재시도 판단에 사용한다.
+    public void fail(Instant finishedAt, String failureCode, String failureReason) {
+        requireProcessingCurriculum(finishedAt);
+
+        if (failureCode == null || failureCode.isBlank()) {
+            throw new IllegalArgumentException("실패 코드는 필수입니다.");
+        }
+
+        if (failureReason == null || failureReason.isBlank()) {
+            throw new IllegalArgumentException("실패 사유는 필수입니다.");
+        }
+
+        this.statusCode = SourceProcessingStatus.FAILED;
+        this.finishedAt = finishedAt;
+        this.failureCode = failureCode;
+        this.failureReason = failureReason;
+    }
+
+    // 다른 단계는 AI 서버가 결과를 기록하므로 Spring은 커리큘럼 시도만 종료한다.
+    private void requireProcessingCurriculum(Instant finishedAt) {
+        if (stageCode != SourceProcessingStage.CURRICULUM
+                || statusCode != SourceProcessingStatus.PROCESSING) {
+            throw new IllegalStateException("처리 중인 커리큘럼 시도만 종료할 수 있습니다.");
+        }
+
+        if (finishedAt == null || finishedAt.isBefore(startedAt)) {
+            throw new IllegalArgumentException("종료 시각은 시작 시각보다 빠를 수 없습니다.");
+        }
+    }
+
     // 콜백과 배치가 같은 처리 결과를 두 번 반영하지 않도록 최초 반영 시각을 남긴다.
     public void markApplied(Instant appliedAt) {
         if (this.appliedAt != null) {
