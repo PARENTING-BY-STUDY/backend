@@ -39,7 +39,9 @@ public class FlashcardSetService {
     @Transactional
     public FlashcardSetResponse getFlashcards(long memberId, long gameId, long slotId) {
         LockedSlot locked = validationService.lockFlashcardSlot(memberId, gameId, slotId);
-        // 아직 시작하지 않은 칸이면 여기서 활동을 시작한다. 이미 시작한 칸은 건너뛴다.
+        // 아직 시작하지 않은 칸이면 여기서 활동을 시작한다.
+        // 진행 중(IN_PROGRESS)이거나 이미 완료(COMPLETED)한 칸은 건너뛰고 저장된 카드만 보여 준다.
+        // 명세가 재조회·재접속 때 기존 카드와 순서를 유지하라고 정해 완료한 칸도 409가 아닌 200으로 응답한다.
         if (locked.slot().getStatus() == ActionSlotStatus.NOT_STARTED) {
             start(memberId, gameId, locked);
         }

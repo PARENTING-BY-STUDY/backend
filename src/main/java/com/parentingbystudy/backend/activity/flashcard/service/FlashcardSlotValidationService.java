@@ -82,7 +82,13 @@ public class FlashcardSlotValidationService {
     // 편성한 뒤 과목이 삭제되거나 잠길 수 있어 학습을 처리할 때 다시 확인한다. (FINAL-ACT-02)
     @Transactional(propagation = Propagation.MANDATORY)
     public Subject requireUsableSubject(long memberId, ActionSlot slot) {
-        Subject subject = flashcardSlotRepository.findSubjectForUpdate(slot.getProgressId())
+        // 플래시카드 칸에는 DB 제약으로 진도 ID가 항상 있지만, 없더라도 500 대신 404로 응답하도록 먼저 확인한다.
+        Long progressId = slot.getProgressId();
+        if (progressId == null) {
+            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
+        }
+        // 진도로 과목을 찾는다. 연결된 과목이 없으면 404
+        Subject subject = flashcardSlotRepository.findSubjectForUpdate(progressId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
         // 다른 회원의 과목이면 403, 삭제한 과목이면 404, 구독 만료로 잠긴 과목이면 403
         resourceAccessService.requireUsableDocument(memberId, subject.documentId());
