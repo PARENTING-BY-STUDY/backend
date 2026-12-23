@@ -33,14 +33,32 @@ public class CurriculumRunService {
     // 소주제 구성·저장
     private final CurriculumSaveService saveService;
 
-    // 실행할 수 있는 작업을 등록된 순서대로 처리
+    // 멈춘 작업을 먼저 정리하고, 실행할 수 있는 작업을 등록된 순서대로 처리
     public void runPending() {
+        recoverStalled();
+
         for (long attemptId : attemptService.findRunnableIds()) {
             try {
                 run(attemptId);
             } catch (RuntimeException exception) {
                 // 한 작업이 실패해도 다음 작업은 계속
-                log.error("커리큘럼 작업 실패: 시작 또는 실패 기록을 DB에 저장하지 못함. attemptId={}, cause={}",
+                log.error("커리큘럼 작업 상태 저장 실패. attemptId={}, cause={}",
+                        attemptId, exception.getClass().getSimpleName());
+            }
+        }
+    }
+
+    // 처리 중에 멈춘 작업을 실패로 기록 → 자동 재시도 또는 실패 확정
+    private void recoverStalled() {
+        for (long attemptId : attemptService.findStalledIds()) {
+            try {
+                // 그사이 끝난 작업이면 false라서 로그를 남기지 않음
+                if (attemptService.failStalled(attemptId)) {
+                    log.warn("커리큘럼 작업 시간 초과. attemptId={}", attemptId);
+                }
+            } catch (RuntimeException exception) {
+                // 한 작업의 기록이 실패해도 계속하고, 5초 뒤 다시 시도
+                log.error("커리큘럼 시간 초과 상태 저장 실패. attemptId={}, cause={}",
                         attemptId, exception.getClass().getSimpleName());
             }
         }

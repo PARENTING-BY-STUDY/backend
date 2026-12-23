@@ -75,6 +75,8 @@ app:
     check-interval: 5s
     # 실패 후 1·2·3번째 재시도까지 기다리는 시간
     retry-delays: 10s,30s,60s
+    # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
+    stalled-timeout: 3m
 
   # 요청을 허용할 화면(React) 주소. 쉼표로 여러 개, 끝에 / 붙이지 않음
   cors:

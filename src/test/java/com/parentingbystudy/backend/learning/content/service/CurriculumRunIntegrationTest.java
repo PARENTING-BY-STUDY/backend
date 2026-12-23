@@ -208,6 +208,30 @@ class CurriculumRunIntegrationTest {
         verifyNoInteractions(client);
     }
 
+    // 3분 넘게 처리 중인 작업 → 실패 기록 후 재시도 예약
+    @Test
+    void recoversStalledAttempt() {
+        long attemptId = pendingAttempt(source, 1, 240);
+        attemptService.start(attemptId);
+
+        service.runPending();
+
+        assertThat(status(attemptId)).isEqualTo("FAILED");
+        assertThat(failureCode(attemptId)).isEqualTo("AI_SERVICE_UNAVAILABLE");
+        assertThat(stageStatuses("CURRICULUM")).containsExactly("FAILED", "PENDING");
+    }
+
+    // 정리하기 전에 이미 끝난 작업은 그대로 둠
+    @Test
+    void keepsFinishedAttempt() {
+        long attemptId = pendingAttempt(source, 1, 240);
+        attemptService.start(attemptId);
+        attemptService.complete(attemptId);
+
+        assertThat(attemptService.failStalled(attemptId)).isFalse();
+        assertThat(status(attemptId)).isEqualTo("COMPLETED");
+    }
+
     private ConceptGraphResponse graph(String reasonCode) {
         return new ConceptGraphResponse(String.valueOf(sourceId()), "1",
                 List.of(new ConceptGraphResponse.Concept("a", "세포"), new ConceptGraphResponse.Concept("b", "광합성")),
