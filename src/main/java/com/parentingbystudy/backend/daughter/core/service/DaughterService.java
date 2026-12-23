@@ -72,6 +72,18 @@ public class DaughterService {
         );
     }
 
+    /**
+     * 연차 전환 조건을 검증한 호출자의 트랜잭션에서
+     * 딸의 현재 연차와 월을 다음 해 1월로 변경한다. (SCH-API-003)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void advanceToNextYear(long gameId, int expectedYear) {
+        Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));
+
+        daughter.advanceToNextYear(expectedYear);
+    }
+
     private Daughter findOwnedDaughterForUpdate(long memberId, long gameId) {
         Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));

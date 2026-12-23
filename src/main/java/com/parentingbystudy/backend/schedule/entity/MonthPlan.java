@@ -49,6 +49,19 @@ public class MonthPlan {
         }
     }
 
+    // 행동칸 완료 조건이 충족된 월간 일정을 종료한다. (SCH-API-002, SCH-API-003)
+    public void complete() {
+        if (planState == MonthPlanState.COMPLETED) {
+            return;
+        }
+
+        if (planState != MonthPlanState.IN_PROGRESS) {
+            throw new IllegalStateException("진행 중인 월간 일정만 완료할 수 있습니다.");
+        }
+
+        this.planState = MonthPlanState.COMPLETED;
+    }
+
     // 가출로 끝내지 못한 월간 일정은 SKIPPED로 변경하고 완료된 일정은 보존한다. (SCH-API-002, REL-API-004, REL-API-006)
     public boolean skipIfIncomplete() {
         if (planState == MonthPlanState.COMPLETED) {
