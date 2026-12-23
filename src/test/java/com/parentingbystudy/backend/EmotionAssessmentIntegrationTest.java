@@ -64,6 +64,17 @@ class EmotionAssessmentIntegrationTest {
         assertThat(initial.assessedAt()).isEqualTo(BEGAN_AT);
         assertThat(repeated).isEqualTo(initial);
         assertThat(history()).containsExactly("NEUTRAL");
+        assertGameDate(initial, 1, 1);
+    }
+
+    @Test
+    void missingInitialHistoryPreservesCreationPeriodEvenInLaterYear() {
+        setPosition(3, 7);
+
+        EmotionResult initial = emotionService.getOrInitializeCurrentAssessment(GAME_ID);
+
+        assertThat(initial.assessedAt()).isEqualTo(BEGAN_AT);
+        assertGameDate(initial, 1, 1);
     }
 
     @Test
@@ -134,6 +145,23 @@ class EmotionAssessmentIntegrationTest {
         assertThat(second.assessmentId()).isGreaterThan(first.assessmentId());
         assertThat(emotionService.getOrInitializeCurrentAssessment(GAME_ID)).isEqualTo(second);
         assertThat(history()).containsExactly("NEUTRAL", "NEUTRAL", "NEUTRAL");
+        assertGameDate(first, 1, 1);
+        assertGameDate(second, 1, 2);
+    }
+
+    @Test
+    void decemberAssessmentKeepsCompletedYearBeforeYearTransition() {
+        emotionService.getOrInitializeCurrentAssessment(GAME_ID);
+        setPosition(2, 12);
+        long planId = createPlan(2, 12, 3, "IN_PROGRESS");
+
+        EmotionResult result = finishMonth(2, 12, planId);
+
+        assertGameDate(result, 2, 12);
+        assertThat(jdbc.queryForObject("SELECT current_game_year FROM tbl_daughter WHERE daughter_id=?",
+                Integer.class, GAME_ID)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT current_game_month FROM tbl_daughter WHERE daughter_id=?",
+                Integer.class, GAME_ID)).isEqualTo(1);
     }
 
     @Test
@@ -237,9 +265,9 @@ class EmotionAssessmentIntegrationTest {
     @Test
     void runawayReturnImmediatelyAssessesUpdatedStatsEvenInOctober() {
         emotionService.getOrInitializeCurrentAssessment(GAME_ID);
-        setPosition(1, 10);
+        setPosition(3, 10);
         setStats(15, 200);
-        long runawayId = insertRunaway(1, 8, false);
+        long runawayId = insertRunaway(3, 8, false);
         jdbc.update("UPDATE tbl_daughter SET lifecycle_state='RUNAWAY' WHERE daughter_id=?", GAME_ID);
 
         EmotionResult result = new TransactionTemplate(transactionManager).execute(status -> {
@@ -250,6 +278,7 @@ class EmotionAssessmentIntegrationTest {
         });
 
         assertThat(result.emotion()).isEqualTo(EmotionCode.ANGRY);
+        assertGameDate(result, 3, 10);
         assertThat(history()).containsExactly("NEUTRAL", "ANGRY");
         assertThat(emotionService.getOrInitializeCurrentAssessment(GAME_ID)).isEqualTo(result);
     }
@@ -314,6 +343,13 @@ class EmotionAssessmentIntegrationTest {
                 VALUES (?, ?, ?, 2, ?, ?) RETURNING runaway_id
                 """, Long.class, GAME_ID, year, month, BEGAN_AT.atOffset(ZoneOffset.UTC),
                 returned ? NOW.atOffset(ZoneOffset.UTC) : null);
+    }
+
+    private void assertGameDate(EmotionResult result, int year, int month) {
+        assertThat(jdbc.queryForObject("SELECT game_year FROM tbl_emotion_assessment WHERE emotion_assessment_id=?",
+                Integer.class, result.assessmentId())).isEqualTo(year);
+        assertThat(jdbc.queryForObject("SELECT game_month FROM tbl_emotion_assessment WHERE emotion_assessment_id=?",
+                Integer.class, result.assessmentId())).isEqualTo(month);
     }
 
     private List<String> history() {

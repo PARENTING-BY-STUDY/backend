@@ -25,6 +25,8 @@ public class EmotionAssessmentService {
     private static final int HAPPY_MIN_AFFECTION = 70;
     private static final int HAPPY_MAX_STRESS = 40;
     private static final int FESTIVAL_MONTH = 10;
+    private static final int INITIAL_GAME_YEAR = 1;
+    private static final int INITIAL_GAME_MONTH = 1;
 
     private final DaughterRepository daughterRepository;
     private final EmotionAssessmentRepository assessmentRepository;
@@ -81,7 +83,8 @@ public class EmotionAssessmentService {
         EmotionAssessment assessment = assessmentRepository
                 .findFirstByDaughterIdOrderByAssessedAtDescEmotionAssessmentIdDesc(daughter.getDaughterId())
                 .orElseGet(() -> assessmentRepository.save(new EmotionAssessment(
-                        daughter.getDaughterId(), EmotionCode.NEUTRAL, daughter.getBeganAt())));
+                        daughter.getDaughterId(), EmotionCode.NEUTRAL,
+                        INITIAL_GAME_YEAR, INITIAL_GAME_MONTH, daughter.getBeganAt())));
         return toResult(assessment);
     }
 
@@ -90,7 +93,8 @@ public class EmotionAssessmentService {
 
         EmotionCode emotion = determineEmotion(daughter.getAffection(), daughter.getStress());
         EmotionAssessment saved = assessmentRepository.save(new EmotionAssessment(
-                daughter.getDaughterId(), emotion, clock.instant()));
+                daughter.getDaughterId(), emotion, daughter.getCurrentGameYear(),
+                daughter.getCurrentGameMonth(), clock.instant()));
         return toResult(saved);
     }
 

@@ -104,6 +104,13 @@ public class Daughter {
         this.lifecycleState = DaughterLifecycleState.RUNAWAY;
     }
 
+    public void markReturnedFromRunaway() {
+        if (lifecycleState != DaughterLifecycleState.RUNAWAY) {
+            throw new IllegalStateException("가출 중인 딸만 복귀할 수 있습니다.");
+        }
+        this.lifecycleState = DaughterLifecycleState.RAISING;
+    }
+
     public int getAge() {
         return INITIAL_AGE + currentGameYear - 1;
     }
