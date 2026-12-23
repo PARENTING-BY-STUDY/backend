@@ -108,14 +108,22 @@ class DebugFestivalRunControllerTest {
     @Test
     @DisplayName("Idempotency-Key가 누락되면 400 INVALID_INPUT과 fieldErrors를 반환한다")
     void returns400WhenIdempotencyKeyMissing() throws Exception {
-        given(service.runFestival(eq(1L), eq(11L), eq(null), any()))
-                .willAnswer(invocation -> {
-                    IdempotencyKey.parse(null, true);
-                    return null;
-                });
-
         mockMvc.perform(post("/v1/debug/games/11/festival-runs")
                         .header(HttpHeaders.AUTHORIZATION, ADMIN_AUTHORIZATION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventKind\":\"PINPOINT\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.statusCode").value(400))
+                .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("Idempotency-Key"));
+    }
+
+    @Test
+    @DisplayName("Idempotency-Key 형식이 잘못되면 400 INVALID_INPUT과 fieldErrors를 반환한다")
+    void returns400WhenIdempotencyKeyMalformed() throws Exception {
+        mockMvc.perform(post("/v1/debug/games/11/festival-runs")
+                        .header(HttpHeaders.AUTHORIZATION, ADMIN_AUTHORIZATION)
+                        .header(IdempotencyKey.HEADER, "not-a-uuid")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventKind\":\"PINPOINT\"}"))
                 .andExpect(status().isBadRequest())

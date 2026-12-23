@@ -69,6 +69,10 @@ class DebugFestivalRunIntegrationTest {
                 WHERE daughter_id = ?
                 """, GAME_ID);
         jdbc.update("UPDATE tbl_member SET gold_balance = 1500 WHERE member_id = 1");
+        jdbc.update("DELETE FROM tbl_festival_opponent");
+        for (int i = 1; i <= 7; i++) {
+            jdbc.update("INSERT INTO tbl_festival_opponent (display_name) VALUES (?)", "상대" + i);
+        }
     }
 
     @Test
@@ -94,7 +98,7 @@ class DebugFestivalRunIntegrationTest {
                 .isEqualTo(8);
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_festival_match WHERE festival_id = ?", Integer.class, festivalId))
-                .isEqualTo(7);
+                .isEqualTo(4);
 
         // 종료 전은 물론 실행 직후에도 10월을 그대로 유지한다. (DBG-API-004)
         assertThat(jdbc.queryForObject(
@@ -126,12 +130,12 @@ class DebugFestivalRunIntegrationTest {
         long oldFestivalId = jdbc.queryForObject(
                 "SELECT festival_id FROM tbl_festival WHERE daughter_id = ? AND game_year = 2",
                 Long.class, GAME_ID);
-        long oldMatchId = jdbc.queryForObject(
-                "SELECT match_id FROM tbl_festival_match WHERE festival_id = ? ORDER BY match_id LIMIT 1",
-                Long.class, oldFestivalId);
         long daughterEntrantId = jdbc.queryForObject(
-                "SELECT entrant_id FROM tbl_festival_entrant WHERE festival_id = ? AND is_daughter = TRUE",
+                "SELECT entrant_id FROM tbl_festival_entrant WHERE festival_id = ? AND opponent_id IS NULL",
                 Long.class, oldFestivalId);
+        long oldMatchId = jdbc.queryForObject(
+                "SELECT match_id FROM tbl_festival_match_side WHERE entrant_id = ? ORDER BY match_id LIMIT 1",
+                Long.class, daughterEntrantId);
 
         // 기존 수확제에 문항·부품·정답·플레이·선택·보상 결과까지 모두 기록된 상태 구성
         long questionId = jdbc.queryForObject("""
@@ -164,7 +168,7 @@ class DebugFestivalRunIntegrationTest {
                 RETURNING rank_rule_id
                 """, Long.class);
         jdbc.update("""
-                INSERT INTO tbl_festival_result (festival_id, rank_rule_id, decided_at, rewarded_at, granted_stat_delta, granted_gold)
+                INSERT INTO tbl_festival_result (festival_id, rank_rule_id, finalized_at, rewarded_at, granted_stat_delta, granted_gold)
                 VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 3, 600)
                 """, oldFestivalId, rankRuleId);
         jdbc.update("UPDATE tbl_festival SET festival_state = 'COMPLETED', content_state = 'COMPLETED' WHERE festival_id = ?",
@@ -177,15 +181,33 @@ class DebugFestivalRunIntegrationTest {
                 .andExpect(jsonPath("$.eventKind").value("SPEED_BELL"))
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
 
-        // 기존 수확제와 하위 기록은 모두 삭제되고 새 수확제로 교체된다.
+        // 기존 수확제와 하위 기록(44~57)은 모두 삭제되고 새 수확제로 교체된다.
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_festival WHERE festival_id = ?", Integer.class, oldFestivalId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_entrant WHERE festival_id = ?", Integer.class, oldFestivalId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_match WHERE festival_id = ?", Integer.class, oldFestivalId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_match_side WHERE match_id = ?", Integer.class, oldMatchId))
                 .isZero();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_festival_question WHERE festival_question_id = ?", Integer.class, questionId))
                 .isZero();
         assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_part WHERE part_id = ?", Integer.class, partId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_solution WHERE festival_question_id = ?", Integer.class, questionId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_festival_play WHERE play_id = ?", Integer.class, playId))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_festival_play_choice WHERE play_id = ?", Integer.class, playId))
                 .isZero();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_festival_result WHERE festival_id = ?", Integer.class, oldFestivalId))
