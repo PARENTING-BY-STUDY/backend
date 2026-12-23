@@ -89,6 +89,38 @@ class DaughterMainIntegrationTest {
     }
 
     @Test
+    void usesSameActivityTypeNamesAsMonthlySchedule() throws Exception {
+        jdbc.update("""
+                UPDATE tbl_action_slot
+                SET activity_type = 'TIMED_OX', progress_id = 4601, subtopic_id = 4501
+                WHERE slot_id = 4803
+                """);
+        jdbc.update("""
+                UPDATE tbl_action_slot
+                SET activity_type = 'WRITTEN_ANSWER', progress_id = 4601, subtopic_id = 4501
+                WHERE slot_id = 4804
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedule.slots[0].activityType").value("MULTIPLE_CHOICE"))
+                .andExpect(jsonPath("$.schedule.slots[1].activityType").value("TRUE_FALSE"))
+                .andExpect(jsonPath("$.schedule.slots[2].activityType").value("SUBJECTIVE"));
+
+        jdbc.update("UPDATE tbl_action_slot SET activity_type = 'FLASHCARD' WHERE slot_id = 4803");
+        jdbc.update("""
+                UPDATE tbl_action_slot
+                SET activity_type = 'REST', progress_id = NULL, subtopic_id = NULL
+                WHERE slot_id = 4804
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedule.slots[1].activityType").value("FLASHCARD"))
+                .andExpect(jsonPath("$.schedule.slots[2].activityType").value("REST"));
+    }
+
+    @Test
     void restoresUnplannedAndFestivalMonthsWithoutPreviousSchedule() throws Exception {
         jdbc.update("UPDATE tbl_daughter SET current_game_year = 3, current_game_month = 2 WHERE daughter_id = ?", GAME_ID);
 
@@ -180,6 +212,48 @@ class DaughterMainIntegrationTest {
     }
 
     @Test
+    void excludesFailedDocumentsFromResumeCandidatesUntilRetryStarts() throws Exception {
+        jdbc.update("UPDATE tbl_daughter SET current_game_month = 2 WHERE daughter_id = ?", GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_month_plan(daughter_id, game_year, game_month, plan_state)
+                VALUES (?, 1, 2, 'WAITING_FOR_SUBTOPIC')
+                """, GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_source(source_id, content_hash, file_format, size_bytes)
+                VALUES (4302, repeat('b', 64), 'TXT', 10)
+                """);
+        jdbc.update("""
+                INSERT INTO tbl_member_material(material_id, member_id, source_id, material_name)
+                VALUES (4403, ?, 4302, '처리 실패 과목')
+                """, MEMBER_ID);
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt(source_id, stage_code, attempt_no,
+                    status_code, finished_at, applied_at)
+                VALUES (4302, 'INDEXING', 1, 'FAILED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingForSubtopic").value(true))
+                .andExpect(jsonPath("$.resumeCandidates", hasSize(0)))
+                .andExpect(jsonPath("$.subjects[1].documentId").value("4403"))
+                .andExpect(jsonPath("$.subjects[1].status").value("FAILED"));
+
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt(source_id, stage_code, attempt_no, status_code)
+                VALUES (4302, 'INDEXING', 2, 'PENDING')
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resumeCandidates", hasSize(1)))
+                .andExpect(jsonPath("$.resumeCandidates[0].documentId").value("4403"))
+                .andExpect(jsonPath("$.resumeCandidates[0].status").value("PROCESSING"))
+                .andExpect(jsonPath("$.resumeCandidates[0].subtopicId").value(nullValue()))
+                .andExpect(jsonPath("$.resumeCandidates[0].subtopicTitle").value(nullValue()));
+    }
+
+    @Test
     void returnsRunawayStateWithoutReassessingEmotionOrChangingStats() throws Exception {
         jdbc.update("UPDATE tbl_daughter SET lifecycle_state = 'RUNAWAY', stress = 200 WHERE daughter_id = ?",
                 GAME_ID);
@@ -260,6 +334,76 @@ class DaughterMainIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.subjects[0].progress.advanceEligible").value(true))
                 .andExpect(jsonPath("$.subjects[0].progress.nextSubtopicAvailable").value(false));
+    }
+
+    @Test
+    void previousDaughtersPassedQuizDoesNotGrantAdvanceEligibility() throws Exception {
+        jdbc.update("""
+                INSERT INTO tbl_subtopic(subtopic_id, source_id, subtopic_title, sort_no, note_prepared_at)
+                VALUES (4502, 4301, '인덱스', 2, CURRENT_TIMESTAMP)
+                """);
+        jdbc.update("""
+                UPDATE tbl_slot_question SET opened_at = CURRENT_TIMESTAMP,
+                    answered_at = CURRENT_TIMESTAMP, answer_state = 'SUBMITTED',
+                    is_correct = (question_no <= 2), stress_delta = 0
+                WHERE slot_id = 4801
+                """);
+        jdbc.update("UPDATE tbl_action_slot SET status_code = 'COMPLETED' WHERE slot_id = 4801");
+        startSecondDaughter();
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects[0].progress.advanceEligible").value(true));
+        main(MEMBER_ID, 4203L)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects[0].progress.advanceEligible").value(false))
+                .andExpect(jsonPath("$.subjects[0].progress.nextSubtopicAvailable").value(true));
+    }
+
+    @Test
+    void countsCompletedLearningSlotsOnlyWithinCurrentDaughter() throws Exception {
+        jdbc.update("""
+                INSERT INTO tbl_month_plan(month_plan_id, daughter_id, game_year, game_month, plan_state)
+                VALUES (4703, ?, 1, 2, 'COMPLETED')
+                """, GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_action_slot(month_plan_id, slot_no, activity_type, progress_id, subtopic_id, status_code)
+                VALUES (4703, 1, 'FLASHCARD', 4601, 4501, 'COMPLETED'),
+                       (4703, 2, 'TIMED_OX', 4601, 4501, 'COMPLETED'),
+                       (4703, 3, 'MULTIPLE_CHOICE', 4601, 4501, 'COMPLETED')
+                """);
+        startSecondDaughter();
+        jdbc.update("""
+                INSERT INTO tbl_month_plan(month_plan_id, daughter_id, game_year, game_month, plan_state)
+                VALUES (4704, 4203, 1, 1, 'IN_PROGRESS')
+                """);
+        jdbc.update("""
+                INSERT INTO tbl_action_slot(month_plan_id, slot_no, activity_type, progress_id, subtopic_id, status_code)
+                VALUES (4704, 1, 'FLASHCARD', 4601, 4501, 'COMPLETED'),
+                       (4704, 2, 'TIMED_OX', 4601, 4501, 'COMPLETED'),
+                       (4704, 3, 'MULTIPLE_CHOICE', 4601, 4501, 'NOT_STARTED')
+                """);
+
+        main(MEMBER_ID, 4203L)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects[0].progress.advanceEligible").value(false));
+
+        jdbc.update("""
+                UPDATE tbl_action_slot SET status_code = 'COMPLETED'
+                WHERE month_plan_id = 4704 AND slot_no = 3
+                """);
+
+        main(MEMBER_ID, 4203L)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects[0].progress.advanceEligible").value(true));
+    }
+
+    private void startSecondDaughter() {
+        jdbc.update("UPDATE tbl_daughter SET lifecycle_state = 'ENDED' WHERE daughter_id = ?", GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_daughter(daughter_id, member_id, daughter_name, birth_month, birth_day, lifecycle_state)
+                VALUES (4203, ?, '둘째', 1, 1, 'RAISING')
+                """, MEMBER_ID);
     }
 
     @Test

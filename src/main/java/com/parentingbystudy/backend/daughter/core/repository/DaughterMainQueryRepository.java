@@ -52,7 +52,7 @@ public class DaughterMainQueryRepository {
     }
 
     // 과목별 진도, 최초 소주제 및 넘김 자격 산정을 위한 저장된 행동칸·문항 이력을 한 번에 조회한다.
-    public List<SubjectRow> findSubjects(long memberId) {
+    public List<SubjectRow> findSubjects(long memberId, long gameId) {
         return jdbcClient.sql("""
                 SELECT m.material_id, p.progress_id, p.current_subtopic_id,
                        p.completed_at IS NOT NULL AS subject_completed,
@@ -70,7 +70,9 @@ public class DaughterMainQueryRepository {
                                WHERE s.progress_id = p.progress_id
                                  AND s.status_code <> 'NOT_STARTED') AS studied,
                        (SELECT COUNT(*) FROM tbl_action_slot s
-                        WHERE s.progress_id = p.progress_id
+                        JOIN tbl_month_plan mp ON mp.month_plan_id = s.month_plan_id
+                        WHERE mp.daughter_id = :gameId
+                          AND s.progress_id = p.progress_id
                           AND s.subtopic_id = p.current_subtopic_id
                           AND s.status_code = 'COMPLETED'
                           AND s.activity_type IN ('FLASHCARD', 'TIMED_OX', 'MULTIPLE_CHOICE', 'WRITTEN_ANSWER'))
@@ -78,8 +80,10 @@ public class DaughterMainQueryRepository {
                        EXISTS (
                            SELECT 1
                            FROM tbl_action_slot s
+                           JOIN tbl_month_plan mp ON mp.month_plan_id = s.month_plan_id
                            JOIN tbl_slot_question q ON q.slot_id = s.slot_id
-                           WHERE s.progress_id = p.progress_id
+                           WHERE mp.daughter_id = :gameId
+                             AND s.progress_id = p.progress_id
                              AND s.subtopic_id = p.current_subtopic_id
                              AND s.status_code = 'COMPLETED'
                              AND q.is_correct = TRUE
@@ -103,6 +107,7 @@ public class DaughterMainQueryRepository {
                 ORDER BY m.registered_at, m.material_id
                 """)
                 .param("memberId", memberId)
+                .param("gameId", gameId)
                 .query((rs, rowNum) -> new SubjectRow(
                         rs.getLong("material_id"),
                         rs.getObject("progress_id", Long.class),

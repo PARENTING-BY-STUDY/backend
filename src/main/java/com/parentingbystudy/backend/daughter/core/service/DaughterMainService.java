@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.daughter.core.service;
 
+import com.parentingbystudy.backend.activity.core.entity.ActivityType;
 import com.parentingbystudy.backend.daughter.core.dto.response.DaughterMainResponse;
 import com.parentingbystudy.backend.daughter.core.dto.response.DaughterMainResponse.DaughterInfo;
 import com.parentingbystudy.backend.daughter.core.dto.response.DaughterMainResponse.Ending;
@@ -75,7 +76,7 @@ public class DaughterMainService {
         // 문서 목록의 처리 상태 판정(DOC-API-001, DOC-API-017)을 그대로 사용한다.
         Map<String, Document> documents = documentListService.getDocuments(memberId).documents().stream()
                 .collect(Collectors.toMap(Document::documentId, Function.identity()));
-        List<SubjectRow> rows = mainQueryRepository.findSubjects(memberId);
+        List<SubjectRow> rows = mainQueryRepository.findSubjects(memberId, gameId);
         List<Subject> subjects = rows.stream()
                 .map(row -> toSubject(row, documents.get(Long.toString(row.documentId()))))
                 .toList();
@@ -105,10 +106,19 @@ public class DaughterMainService {
             return null;
         }
         List<Slot> slots = mainQueryRepository.findSlots(monthPlan.get().monthPlanId()).stream()
-                .map(row -> new Slot(Long.toString(row.slotId()), row.position(), row.activityType(),
+                .map(row -> new Slot(Long.toString(row.slotId()), row.position(), toApiActivityType(row.activityType()),
                         toId(row.documentId()), row.status()))
                 .toList();
         return slots.isEmpty() ? null : new Schedule(slots);
+    }
+
+    // SCH-API-001의 편성 응답과 동일한 활동 유형으로 반환한다.
+    private String toApiActivityType(ActivityType activityType) {
+        return switch (activityType) {
+            case TIMED_OX -> "TRUE_FALSE";
+            case WRITTEN_ANSWER -> "SUBJECTIVE";
+            default -> activityType.name();
+        };
     }
 
     private Subject toSubject(SubjectRow row, Document document) {
@@ -124,7 +134,7 @@ public class DaughterMainService {
 
     // DOC-API-014의 직접 재개 조건에 맞춰 아직 학습하지 않은 과목의 첫 소주제만 후보로 제공한다.
     private boolean isResumeCandidate(SubjectRow row, Document document) {
-        if (document.locked() || row.subjectCompleted() || row.studied()
+        if (document.status() == Status.FAILED || document.locked() || row.subjectCompleted() || row.studied()
                 || (row.currentSubtopicId() != null
                     && !Objects.equals(row.currentSubtopicId(), row.firstSubtopicId()))) {
             return false;

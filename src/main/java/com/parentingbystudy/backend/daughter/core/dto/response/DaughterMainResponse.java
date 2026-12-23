@@ -2,7 +2,6 @@ package com.parentingbystudy.backend.daughter.core.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.parentingbystudy.backend.activity.core.entity.ActionSlotStatus;
-import com.parentingbystudy.backend.activity.core.entity.ActivityType;
 import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
 import com.parentingbystudy.backend.relationship.entity.EmotionCode;
 
@@ -36,7 +35,7 @@ public record DaughterMainResponse(
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Slot(String slotId, int position, ActivityType activityType,
+    public record Slot(String slotId, int position, String activityType,
                        String documentId, ActionSlotStatus status) {
     }
 
