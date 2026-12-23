@@ -11,8 +11,9 @@ INSERT INTO tbl_daughter(daughter_id, member_id, daughter_name, birth_month, bir
 VALUES (11, 1, '하나', 1, 1, 'RAISING', 1, 1, 50),
        (12, 2, '두리', 2, 1, 'RAISING', 1, 1, 50);
 
-INSERT INTO tbl_emotion_assessment(emotion_assessment_id, daughter_id, emotion_code)
-VALUES (15, 11, 'NEUTRAL');
+-- 감정은 판정한 시점의 게임 연차·월을 함께 저장한다. 위 딸의 현재 시점(1년 차 1월)과 맞춘다. (V4)
+INSERT INTO tbl_emotion_assessment(emotion_assessment_id, daughter_id, emotion_code, game_year, game_month)
+VALUES (15, 11, 'NEUTRAL', 1, 1);
 
 INSERT INTO tbl_source(source_id, content_hash, file_format, size_bytes)
 VALUES (21, repeat('a', 64), 'TXT', 100);
