@@ -32,8 +32,8 @@ BEGIN
     IF (SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND left(table_name,4)='tbl_') <> 71 THEN
         RAISE EXCEPTION '스키마 71개가 먼저 준비되어야 합니다';
     END IF;
-    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND left(table_name,4)='tbl_') <> 398 THEN
-        RAISE EXCEPTION 'ERD 컬럼 398개가 먼저 준비되어야 합니다';
+    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND left(table_name,4)='tbl_') <> 400 THEN
+        RAISE EXCEPTION 'ERD 컬럼 400개가 먼저 준비되어야 합니다';
     END IF;
 END $$;
 SET CONSTRAINTS ALL DEFERRED;
@@ -471,18 +471,18 @@ INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, bi
     (2012, 1012, '별이', 3, 15, 'RAISING', 1, 1, CURRENT_TIMESTAMP - interval '1 day', 50, 0, 0, 0, 0, 0),
     (2013, 1013, '별이', 3, 15, 'RAISING', 1, 1, CURRENT_TIMESTAMP - interval '1 day', 50, 0, 0, 0, 0, 0);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at) VALUES
-    (6002, 2002, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6003, 2003, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6004, 2004, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6005, 2005, 'DEPRESSED', CURRENT_TIMESTAMP - interval '1 day'),
-    (6006, 2006, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6007, 2007, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6008, 2008, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6009, 2009, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6010, 2010, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6012, 2012, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day'),
-    (6013, 2013, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at, game_year, game_month) VALUES
+    (6002, 2002, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 1),
+    (6003, 2003, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 1),
+    (6004, 2004, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 9),
+    (6005, 2005, 'DEPRESSED', CURRENT_TIMESTAMP - interval '1 day', 1, 8),
+    (6006, 2006, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 1),
+    (6007, 2007, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 3),
+    (6008, 2008, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 9),
+    (6009, 2009, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 9),
+    (6010, 2010, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 9),
+    (6012, 2012, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 1),
+    (6013, 2013, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 day', 1, 1);
 
 INSERT INTO tbl_archived_note (archived_note_id, material_id, archived_at, archive_reason) VALUES
     (1, 3011, CURRENT_TIMESTAMP - interval '1 day', 'SUBJECT_DELETED');
@@ -767,8 +767,8 @@ INSERT INTO tbl_member_auth(member_id,password_hash,login_provider) VALUES (1014
 INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, birth_day, lifecycle_state, current_game_year, current_game_month) VALUES
     (2014, 1014, '별이', 3, 15, 'RAISING', 1, 10);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code) VALUES
-    (6014, 2014, 'NEUTRAL');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, game_year, game_month) VALUES
+    (6014, 2014, 'NEUTRAL', 1, 9);
 
 INSERT INTO tbl_member_material (material_id, member_id, source_id, material_name) VALUES
     (3014, 1014, 2001, 'db-basics.txt');
@@ -786,8 +786,8 @@ INSERT INTO tbl_member_auth(member_id,password_hash,login_provider) VALUES (1015
 INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, birth_day, lifecycle_state, current_game_year, current_game_month) VALUES
     (2015, 1015, '별이', 3, 15, 'RAISING', 1, 10);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code) VALUES
-    (6015, 2015, 'NEUTRAL');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, game_year, game_month) VALUES
+    (6015, 2015, 'NEUTRAL', 1, 9);
 
 INSERT INTO tbl_member_material (material_id, member_id, source_id, material_name) VALUES
     (3015, 1015, 2001, 'db-basics.txt');
@@ -1202,11 +1202,11 @@ INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, bi
     (2209, 1209, '하늘', 9, 10, 'RAISING', 6, 12, 55, 40, 10, 10, 90, 10),
     (2210, 1210, '하늘', 9, 10, 'RAISING', 6, 12, 50, 25, 5, 5, 5, 5);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at) VALUES
-    (6207, 2207, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6208, 2208, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6209, 2209, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6210, 2210, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at, game_year, game_month) VALUES
+    (6207, 2207, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6208, 2208, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6209, 2209, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6210, 2210, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11);
 
 INSERT INTO tbl_member_material (material_id, member_id, source_id, material_name) VALUES
     (3207, 1207, 2001, 'db-basics.txt'),
@@ -1955,13 +1955,13 @@ INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, bi
     (2106, 1106, '나래', 6, 7, 'RAISING', 1, 2, 80, 10, 5, 3, 1, 2),
     (2107, 1107, '나래', 6, 7, 'RAISING', 1, 1, 50, 0, 0, 0, 0, 0);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code) VALUES
-    (6101, 2101, 'HAPPY'),
-    (6102, 2102, 'NEUTRAL'),
-    (6103, 2103, 'NEUTRAL'),
-    (6104, 2104, 'NEUTRAL'),
-    (6106, 2106, 'NEUTRAL'),
-    (6107, 2107, 'NEUTRAL');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, game_year, game_month) VALUES
+    (6101, 2101, 'HAPPY', 3, 2),
+    (6102, 2102, 'NEUTRAL', 1, 3),
+    (6103, 2103, 'NEUTRAL', 5, 1),
+    (6104, 2104, 'NEUTRAL', 1, 1),
+    (6106, 2106, 'NEUTRAL', 1, 1),
+    (6107, 2107, 'NEUTRAL', 1, 1);
 
 INSERT INTO tbl_source_preset (preset_id, source_id, preset_name) VALUES
     (1, 2001, '관계형 데이터베이스 기초'),
@@ -2219,15 +2219,15 @@ INSERT INTO tbl_daughter (daughter_id, member_id, daughter_name, birth_month, bi
     (2211, 1211, '하늘', 9, 10, 'RAISING', 6, 12, 80, 20, 160, 160, 160, 180),
     (2212, 1212, '하늘', 9, 10, 'ENDED', 6, 12, 80, 5, 160, 160, 160, 160);
 
-INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at) VALUES
-    (6201, 2201, 'DEPRESSED', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6202, 2202, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6203, 2203, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6204, 2204, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6205, 2205, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6206, 2206, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6211, 2211, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour'),
-    (6212, 2212, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour');
+INSERT INTO tbl_emotion_assessment (emotion_assessment_id, daughter_id, emotion_code, assessed_at, game_year, game_month) VALUES
+    (6201, 2201, 'DEPRESSED', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6202, 2202, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6203, 2203, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6204, 2204, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6205, 2205, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6206, 2206, 'NEUTRAL', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6211, 2211, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour', 6, 11),
+    (6212, 2212, 'HAPPY', CURRENT_TIMESTAMP - interval '1 hour', 6, 11);
 
 INSERT INTO tbl_member_material (material_id, member_id, source_id, material_name) VALUES
     (3201, 1201, 2001, 'db-basics.txt'),
@@ -2655,7 +2655,7 @@ INSERT INTO tbl_member_auth(member_id,password_hash,login_provider)
 VALUES (1900,crypt('Admintest!123',gen_salt('bf',10)),'EMAIL');
 INSERT INTO tbl_daughter(daughter_id,member_id,daughter_name,birth_month,birth_day,lifecycle_state)
 VALUES (2900,1900,'시연',3,15,'RAISING');
-INSERT INTO tbl_emotion_assessment(daughter_id,emotion_code) VALUES (2900,'NEUTRAL');
+INSERT INTO tbl_emotion_assessment (daughter_id,emotion_code, game_year, game_month) VALUES (2900,'NEUTRAL', 1, 1);
 INSERT INTO tbl_member_material(material_id,member_id,source_id,material_name)
 VALUES (3900,1900,2001,'db-basics.txt');
 INSERT INTO tbl_subject_progress(progress_id,material_id,current_subtopic_id) VALUES (4900,3900,2101);
