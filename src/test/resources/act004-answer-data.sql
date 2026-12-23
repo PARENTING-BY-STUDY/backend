@@ -24,11 +24,11 @@ VALUES
     (4202, 4102, '두리', 2, 1, 'RAISING', 1, 1, 50);
 
 INSERT INTO tbl_emotion_assessment (
-    emotion_assessment_id, daughter_id, emotion_code
+    emotion_assessment_id, daughter_id, emotion_code, game_year, game_month
 )
 VALUES
-    (4211, 4201, 'NEUTRAL'),
-    (4212, 4202, 'NEUTRAL');
+    (4211, 4201, 'NEUTRAL', 1, 1),
+    (4212, 4202, 'NEUTRAL', 1, 1);
 
 -- 동일한 원본 자료라도 회원별 과목과 학습 진도는 구분한다.
 INSERT INTO tbl_source (

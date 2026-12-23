@@ -29,15 +29,23 @@ public class EmotionAssessment {
     @Column(name = "emotion_code", nullable = false, length = 24)
     private EmotionCode emotionCode;
 
+    @Column(name = "game_year", nullable = false)
+    private short gameYear;
+
+    @Column(name = "game_month", nullable = false)
+    private short gameMonth;
+
     @Column(name = "assessed_at", nullable = false)
     private Instant assessedAt;
 
     protected EmotionAssessment() {
     }
 
-    public EmotionAssessment(long daughterId, EmotionCode emotionCode, Instant assessedAt) {
+    public EmotionAssessment(long daughterId, EmotionCode emotionCode, int gameYear, int gameMonth, Instant assessedAt) {
         this.daughterId = daughterId;
         this.emotionCode = emotionCode;
+        this.gameYear = (short) gameYear;
+        this.gameMonth = (short) gameMonth;
         this.assessedAt = assessedAt;
     }
 }
