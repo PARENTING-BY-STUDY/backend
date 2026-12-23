@@ -1,0 +1,4 @@
+# 테스트 공통 설정: main의 application.yaml에서 같은 이름의 값만 덮어씀
+app:
+  scheduling:
+    enabled: false
