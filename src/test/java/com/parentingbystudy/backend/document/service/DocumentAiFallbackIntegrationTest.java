@@ -83,6 +83,7 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals(5, countAttempts());
     }
 
+    // 다시 해도 결과가 같은 실패는 새 시도를 만들지 않고 바로 FAILED로 끝나는지 확인한다.
     @ParameterizedTest
     @CsvSource({
             "INDEXING,AI_INPUT_UNPROCESSABLE", "CONCEPT_EXTRACTION,AI_INPUT_UNPROCESSABLE",
@@ -101,17 +102,22 @@ class DocumentAiFallbackIntegrationTest {
         assertNotNull(latest().getAppliedAt());
     }
 
+    // 다시 하면 성공할 수 있는 실패는 최대 3회 재시도하고, 4번째 시도까지 실패하면 FAILED가 되는지 확인한다.
+    // 마지막 두 항목처럼 쉼표 뒤가 비어 있으면 code에 null이 들어간다. (실패 코드가 저장되지 않은 경우)
     @ParameterizedTest
     @CsvSource({
             "INDEXING,AI_SERVICE_UNAVAILABLE", "CONCEPT_EXTRACTION,AI_SERVICE_UNAVAILABLE",
             "CONTENT_GENERATION,AI_SERVICE_UNAVAILABLE", "CONTENT_GENERATION,AI_INPUT_UNPROCESSABLE",
-            "INDEXING,UNKNOWN_CODE"
+            "INDEXING,UNKNOWN_CODE",
+            "INDEXING,", "CONTENT_GENERATION,"
     })
     void recoverableFailureRetriesUpToThreeTimes(String stage, String code) {
         long id = startStage(stage);
         for (int number = 1; number <= 4; number++) {
             assertEquals(number, latest().getAttemptNo());
             fail(id, code);
+            // 준비한 실패 코드(null 포함)가 DB에 그대로 저장됐는지 먼저 확인한다.
+            assertEquals(code, latest().getFailureCode());
             assertEquals(Optional.of(number == 4 ? FAILED : PENDING), service.applyResult(id));
             id = latest().getSourceAttemptId();
         }
