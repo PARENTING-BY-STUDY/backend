@@ -95,25 +95,8 @@ public class LearningNoteService {
         return new Chapter(rows.getFirst().chapterId().toString(), rows.getFirst().no(), blocks);
     }
 
-    // AI-API-003과 동일하게 PDF 쪽, 텍스트 줄, 제목·문단 순으로 표시한다.
     private String location(BlockRow row) {
-        if (row.page() != null) {
-            return "p." + row.page();
-        }
-        String heading = row.heading() == null ? "" : row.heading().strip();
-        String position = "";
-        if (row.startLine() != null) {
-            String end = row.endLine() == null || row.endLine().equals(row.startLine()) ? "" : "~" + row.endLine();
-            position = row.startLine() + end + "줄";
-        } else if (row.paragraph() != null) {
-            position = row.paragraph() + "문단";
-        }
-        if (heading.isEmpty() && position.isEmpty()) {
-            return "원문 위치 " + row.locatorId();
-        }
-        if (heading.isEmpty()) {
-            return position;
-        }
-        return position.isEmpty() ? heading : heading + " · " + position;
+        return SourceLocationFormatter.format(row.locatorId(), row.page(), row.startLine(), row.endLine(),
+                row.heading(), row.paragraph());
     }
 }

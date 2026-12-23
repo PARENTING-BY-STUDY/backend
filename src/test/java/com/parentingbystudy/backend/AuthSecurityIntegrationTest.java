@@ -300,10 +300,10 @@ class AuthSecurityIntegrationTest {
     @Test
     void checksResourceOwnershipAndMissingIds() throws Exception {
         String token = sessions.issue(1L);
-        mvc.perform(bearer(get("/v1/games/11"), token)).andExpect(status().isOk());
-        mvc.perform(bearer(get("/v1/games/22"), token)).andExpect(status().isForbidden())
+        mvc.perform(bearer(get("/v1/games/11/test-resource"), token)).andExpect(status().isOk());
+        mvc.perform(bearer(get("/v1/games/22/test-resource"), token)).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.businessCode").value("GAME_ACCESS_DENIED"));
-        mvc.perform(bearer(get("/v1/games/999"), token)).andExpect(status().isNotFound())
+        mvc.perform(bearer(get("/v1/games/999/test-resource"), token)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.businessCode").value("GAME_NOT_FOUND"));
         mvc.perform(bearer(get("/v1/documents/22"), token)).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.businessCode").value("DOCUMENT_ACCESS_DENIED"));
@@ -532,7 +532,7 @@ class AuthSecurityIntegrationTest {
         void service() {
         }
 
-        @GetMapping("/v1/games/{gameId}")
+        @GetMapping("/v1/games/{gameId}/test-resource")
         void resource() {
         }
 
