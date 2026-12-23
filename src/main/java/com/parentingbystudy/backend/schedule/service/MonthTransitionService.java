@@ -10,6 +10,8 @@ import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.schedule.entity.MonthPlan;
 import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
+import com.parentingbystudy.backend.festival.core.entity.FestivalState;
+import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,6 +33,7 @@ public class MonthTransitionService {
     private final DaughterService daughterService;
     private final MonthPlanRepository monthPlanRepository;
     private final ActionSlotRepository actionSlotRepository;
+    private final FestivalRepository festivalRepository;
 
     /**
      * 일반 월의 행동칸 완료 조건을 검증하고 다음 달로 전환한다.
@@ -91,5 +94,94 @@ public class MonthTransitionService {
 
         daughterService.advanceToNextMonth(
                 gameId, expectedYear, expectedMonth);
+    }
+
+    /**
+     * 수확제 완료 또는 건너뛰기 후 10월에서 11월로 전환한다.
+     * 10월 종료 시에는 월말 감정 재판정을 수행하지 않는다. (SCH-API-002)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void advanceCompletedFestivalMonth(
+            long memberId, long gameId, int expectedYear) {
+
+        if (expectedYear < FIRST_YEAR || expectedYear > FINAL_YEAR) {
+            throw new IllegalArgumentException("유효한 연차를 입력해 주세요.");
+        }
+
+        DaughterService.DaughterState daughter =
+                daughterService.getDaughterForUpdate(memberId, gameId);
+
+        if (daughter.lifecycleState() == DaughterLifecycleState.ENDED) {
+            throw new BusinessException(ErrorCode.GAME_ENDED);
+        }
+
+        if (daughter.lifecycleState() == DaughterLifecycleState.RUNAWAY) {
+            throw new BusinessException(ErrorCode.DAUGHTER_RUNAWAY);
+        }
+
+        if (daughter.year() != expectedYear
+                || daughter.month() != FESTIVAL_MONTH) {
+            throw new BusinessException(ErrorCode.GAME_MONTH_MISMATCH);
+        }
+
+        FestivalState festivalState = festivalRepository
+                .findByDaughterIdAndGameYearForUpdate(gameId, expectedYear)
+                .map(festival -> festival.getFestivalState())
+                .orElseThrow(() ->
+                        new IllegalStateException("수확제 기록이 없습니다."));
+
+        if (festivalState != FestivalState.COMPLETED
+                && festivalState != FestivalState.SKIPPED) {
+            throw new IllegalStateException("수확제가 종료되지 않았습니다.");
+        }
+
+        daughterService.advanceToNextMonth(
+                gameId, expectedYear, FESTIVAL_MONTH);
+    }
+
+    /**
+     * 학습 가능한 소주제가 없다고 확인된 새 월간 일정을
+     * 학습 대기 상태로 저장한다. (SCH-API-002)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markWaitingForSubtopic(
+            long memberId, long gameId,
+            int expectedYear, int expectedMonth) {
+
+        if (expectedYear < FIRST_YEAR || expectedYear > FINAL_YEAR
+                || expectedMonth < FIRST_MONTH
+                || expectedMonth > FINAL_MONTH
+                || expectedMonth == FESTIVAL_MONTH) {
+            throw new IllegalArgumentException(
+                    "학습 대기가 가능한 연차와 월을 입력해 주세요.");
+        }
+
+        DaughterService.DaughterState daughter =
+                daughterService.getDaughterForUpdate(memberId, gameId);
+
+        if (daughter.lifecycleState() == DaughterLifecycleState.ENDED) {
+            throw new BusinessException(ErrorCode.GAME_ENDED);
+        }
+
+        if (daughter.lifecycleState() == DaughterLifecycleState.RUNAWAY) {
+            throw new BusinessException(ErrorCode.DAUGHTER_RUNAWAY);
+        }
+
+        if (daughter.year() != expectedYear
+                || daughter.month() != expectedMonth) {
+            throw new BusinessException(ErrorCode.GAME_MONTH_MISMATCH);
+        }
+
+        MonthPlan monthPlan = monthPlanRepository
+                .findByDaughterIdAndGameYearAndGameMonthForUpdate(
+                        gameId, (short) expectedYear, (short) expectedMonth)
+                .orElseGet(() -> new MonthPlan(
+                        gameId, (short) expectedYear, (short) expectedMonth));
+
+        monthPlan.waitForSubtopic();
+
+        if (monthPlan.getMonthPlanId() == null) {
+            monthPlanRepository.save(monthPlan);
+        }
     }
 }

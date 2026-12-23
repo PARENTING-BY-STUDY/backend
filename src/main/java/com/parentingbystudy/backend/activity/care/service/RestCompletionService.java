@@ -19,6 +19,7 @@ import com.parentingbystudy.backend.daughter.core.service.DaughterService.StatCh
 import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
+import com.parentingbystudy.backend.schedule.service.MonthCompletionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,7 @@ public class RestCompletionService {
     private final MonthPlanRepository monthPlanRepository;
     private final IdempotencyService idempotencyService;
     private final ResourceAccessService resourceAccessService;
+    private final MonthCompletionService monthCompletionService;
     private final Clock clock;
 
     /**
@@ -98,6 +100,14 @@ public class RestCompletionService {
         // 첫 행동칸을 완료하는 경우 해당 월의 일정 편성을 잠근다. (SCH-API-001)
         validatedSlot.monthPlan().startIfPlanning();
         validatedSlot.slot().completeRest(validatedSlot.initialStress());
+        // 행동칸 완료 후 월간 진행 전환 조건을 확인한다. (SCH-API-002)
+        monthCompletionService.handleActionCompletion(
+                memberId,
+                gameId,
+                validatedSlot.monthPlan().getGameYear(),
+                validatedSlot.monthPlan().getGameMonth(),
+                slotId
+        );
 
         return new RestCompletionResponse(
                 result.affection(),

@@ -240,6 +240,376 @@ class MonthTransitionIntegrationTest {
                 .isInstanceOf(IllegalTransactionStateException.class);
     }
 
+    @ParameterizedTest
+    @CsvSource(
+            value = {
+                    "COMPLETED, SPEED_BINGO, COMPLETED",
+                    "SKIPPED, NULL, NULL"
+            },
+            nullValues = "NULL"
+    )
+    void advancesMonthAfterFestivalEnds(
+            String festivalState, String eventKind, String contentState) {
+
+        // 현재 육성 위치를 2년차 10월로 변경한다.
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        // 수확제 완료 또는 건너뛰기 상태를 구성한다.
+        jdbc.update("""
+            INSERT INTO tbl_festival (
+                daughter_id, game_year, festival_state,
+                event_kind, content_state
+            )
+            VALUES (?, 2, ?, ?, ?)
+            """, GAME_ID, festivalState, eventKind, contentState);
+
+        // 9월의 감정 판정 기록을 구성한다.
+        jdbc.update("""
+            INSERT INTO tbl_emotion_assessment (
+                daughter_id, emotion_code, game_year, game_month
+            )
+            VALUES (?, 'HAPPY', 2, 9)
+            """, GAME_ID);
+
+        transaction().executeWithoutResult(status ->
+                monthTransitionService.advanceCompletedFestivalMonth(
+                        MEMBER_ID, GAME_ID, 2));
+
+        var daughter = daughterRepository.findById(GAME_ID).orElseThrow();
+
+        // 수확제 종료 후 11월로 전환한다. (SCH-API-002)
+        assertThat(daughter.getCurrentGameYear()).isEqualTo((short) 2);
+        assertThat(daughter.getCurrentGameMonth()).isEqualTo((short) 11);
+
+        // 수확제 종료 상태를 유지한다.
+        assertThat(jdbc.queryForObject("""
+            SELECT festival_state
+            FROM tbl_festival
+            WHERE daughter_id = ? AND game_year = 2
+            """, String.class, GAME_ID)).isEqualTo(festivalState);
+
+        // 10월에는 감정을 재판정하지 않는다. (REL-API-001)
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*)
+            FROM tbl_emotion_assessment
+            WHERE daughter_id = ?
+            """, Long.class, GAME_ID)).isEqualTo(1L);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            value = {
+                    "PENDING, NULL, NULL",
+                    "IN_PROGRESS, SPEED_BINGO, COMPLETED"
+            },
+            nullValues = "NULL"
+    )
+    void rejectsMonthTransitionBeforeFestivalEnds(
+            String festivalState, String eventKind, String contentState) {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        // 종료되지 않은 수확제 상태를 구성한다. (SCH-API-002)
+        jdbc.update("""
+            INSERT INTO tbl_festival (
+                daughter_id, game_year, festival_state,
+                event_kind, content_state
+            )
+            VALUES (?, 2, ?, ?, ?)
+            """, GAME_ID, festivalState, eventKind, contentState);
+
+        assertThatThrownBy(() ->
+                transaction().executeWithoutResult(status ->
+                        monthTransitionService.advanceCompletedFestivalMonth(
+                                MEMBER_ID, GAME_ID, 2)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("수확제가 종료되지 않았습니다.");
+
+        // 월간 전환이 발생하지 않았는지 확인한다.
+        var daughter = daughterRepository.findById(GAME_ID).orElseThrow();
+
+        assertThat(daughter.getCurrentGameYear()).isEqualTo((short) 2);
+        assertThat(daughter.getCurrentGameMonth()).isEqualTo((short) 10);
+    }
+
+    @Test
+    void rejectsDuplicateFestivalMonthTransition() {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        jdbc.update("""
+            INSERT INTO tbl_festival (
+                daughter_id, game_year, festival_state
+            )
+            VALUES (?, 2, 'SKIPPED')
+            """, GAME_ID);
+
+        // 최초 수확제 종료에 따른 월간 전환을 수행한다.
+        transaction().executeWithoutResult(status ->
+                monthTransitionService.advanceCompletedFestivalMonth(
+                        MEMBER_ID, GAME_ID, 2));
+
+        // 같은 수확제 종료에 따른 중복 전환을 거절한다. (SCH-API-002)
+        assertThatThrownBy(() ->
+                transaction().executeWithoutResult(status ->
+                        monthTransitionService.advanceCompletedFestivalMonth(
+                                MEMBER_ID, GAME_ID, 2)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.GAME_MONTH_MISMATCH));
+
+        var daughter = daughterRepository.findById(GAME_ID).orElseThrow();
+
+        assertThat(daughter.getCurrentGameYear()).isEqualTo((short) 2);
+        assertThat(daughter.getCurrentGameMonth()).isEqualTo((short) 11);
+    }
+
+    @Test
+    void rejectsFestivalMonthTransitionWithoutFestival() {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        assertThatThrownBy(() ->
+                transaction().executeWithoutResult(status ->
+                        monthTransitionService.advanceCompletedFestivalMonth(
+                                MEMBER_ID, GAME_ID, 2)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("수확제 기록이 없습니다.");
+
+        var daughter = daughterRepository.findById(GAME_ID).orElseThrow();
+
+        assertThat(daughter.getCurrentGameMonth()).isEqualTo((short) 10);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "RUNAWAY, DAUGHTER_RUNAWAY",
+            "ENDED, GAME_ENDED"
+    })
+    void rejectsFestivalMonthTransitionForUnavailableDaughter(
+            String lifecycleState, ErrorCode expectedCode) {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10,
+                lifecycle_state = ?
+            WHERE daughter_id = ?
+            """, lifecycleState, GAME_ID);
+
+        jdbc.update("""
+            INSERT INTO tbl_festival (
+                daughter_id, game_year, festival_state
+            )
+            VALUES (?, 2, 'SKIPPED')
+            """, GAME_ID);
+
+        assertThatThrownBy(() ->
+                transaction().executeWithoutResult(status ->
+                        monthTransitionService.advanceCompletedFestivalMonth(
+                                MEMBER_ID, GAME_ID, 2)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(expectedCode));
+
+        var daughter = daughterRepository.findById(GAME_ID).orElseThrow();
+
+        assertThat(daughter.getCurrentGameMonth()).isEqualTo((short) 10);
+    }
+
+    @Test
+    void rollsBackFestivalMonthTransitionWithCaller() {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        transaction().executeWithoutResult(status -> {
+
+            jdbc.update("""
+                INSERT INTO tbl_festival (
+                    daughter_id, game_year, festival_state
+                )
+                VALUES (?, 2, 'SKIPPED')
+                """, GAME_ID);
+
+            monthTransitionService.advanceCompletedFestivalMonth(
+                    MEMBER_ID, GAME_ID, 2);
+
+            daughterRepository.flush();
+
+            assertThat(jdbc.queryForObject("""
+                SELECT current_game_month
+                FROM tbl_daughter
+                WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isEqualTo(11);
+
+            // 호출자 트랜잭션에서 결과를 롤백한다. (SCH-API-002)
+            status.setRollbackOnly();
+        });
+
+        assertThat(jdbc.queryForObject("""
+            SELECT current_game_month
+            FROM tbl_daughter
+            WHERE daughter_id = ?
+            """, Integer.class, GAME_ID)).isEqualTo(10);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*)
+            FROM tbl_festival
+            WHERE daughter_id = ? AND game_year = 2
+            """, Long.class, GAME_ID)).isZero();
+    }
+
+    @Test
+    void createsWaitingPlanWithoutDuplicate() {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 3
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        markWaiting(2, 3);
+        markWaiting(2, 3);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT plan_state
+            FROM tbl_month_plan
+            WHERE daughter_id = ?
+              AND game_year = 2
+              AND game_month = 3
+            """, String.class, GAME_ID))
+                .isEqualTo("WAITING_FOR_SUBTOPIC");
+
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*)
+            FROM tbl_month_plan
+            WHERE daughter_id = ?
+              AND game_year = 2
+              AND game_month = 3
+            """, Long.class, GAME_ID)).isEqualTo(1L);
+    }
+
+    @Test
+    void changesPlanningMonthToWaiting() {
+
+        prepareMonth(2, 3, "RAISING", "PLANNING");
+
+        markWaiting(2, 3);
+
+        assertState(
+                2, 3, "RAISING", "WAITING_FOR_SUBTOPIC");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "IN_PROGRESS", "COMPLETED", "SKIPPED"
+    })
+    void rejectsWaitingForNonPlanningMonth(String planState) {
+
+        prepareMonth(2, 3, "RAISING", planState);
+
+        assertThatThrownBy(() -> markWaiting(2, 3))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertState(2, 3, "RAISING", planState);
+    }
+
+    @Test
+    void rejectsWaitingForFestivalMonth() {
+
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 2,
+                current_game_month = 10
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        assertThatThrownBy(() -> markWaiting(2, 10))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*)
+            FROM tbl_month_plan
+            WHERE daughter_id = ?
+              AND game_year = 2
+              AND game_month = 10
+            """, Long.class, GAME_ID)).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "RUNAWAY, 3, DAUGHTER_RUNAWAY",
+            "ENDED, 3, GAME_ENDED",
+            "RAISING, 4, GAME_MONTH_MISMATCH"
+    })
+    void rejectsInvalidWaitingRequest(
+            String lifecycleState,
+            int requestedMonth,
+            ErrorCode expectedCode) {
+
+        prepareMonth(2, 3, lifecycleState, "PLANNING");
+
+        assertThatThrownBy(() -> markWaiting(2, requestedMonth))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(expectedCode));
+
+        assertState(2, 3, lifecycleState, "PLANNING");
+    }
+
+    @Test
+    void rollsBackWaitingPlanWithCaller() {
+
+        prepareMonth(2, 3, "RAISING", "PLANNING");
+
+        transaction().executeWithoutResult(status -> {
+
+            monthTransitionService.markWaitingForSubtopic(
+                    MEMBER_ID, GAME_ID, 2, 3);
+
+            monthPlanRepository.flush();
+
+            assertState(2, 3, "RAISING", "WAITING_FOR_SUBTOPIC");
+
+            status.setRollbackOnly();
+        });
+
+        assertState(2, 3, "RAISING", "PLANNING");
+    }
+
+    private void markWaiting(int year, int month) {
+
+        transaction().executeWithoutResult(status ->
+                monthTransitionService.markWaitingForSubtopic(
+                        MEMBER_ID, GAME_ID, year, month));
+    }
+
     private void prepareMonth(
             int year, int month, String lifecycleState, String planState) {
 
