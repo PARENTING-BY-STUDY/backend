@@ -176,6 +176,17 @@ final class CurriculumPlanner {
                 .toList();
     }
 
+    // 어느 소주제에도 들지 않은 개념 (경고 로그용)
+    static List<String> findMissingConcepts(CurriculumPlan plan, CurriculumSource source) {
+        Set<String> planned = plan.subtopics().stream()
+                .flatMap(subtopic -> subtopic.conceptKeys().stream())
+                .collect(Collectors.toSet());
+        return source.concepts().stream()
+                .map(Concept::key)
+                .filter(key -> !planned.contains(key))
+                .toList();
+    }
+
     private static boolean isLinked(List<String> before, List<String> after, Set<Prerequisite> prerequisites) {
         return prerequisites.stream()
                 .anyMatch(link -> before.contains(link.beforeKey()) && after.contains(link.afterKey()));

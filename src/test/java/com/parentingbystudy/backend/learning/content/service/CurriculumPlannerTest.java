@@ -199,6 +199,19 @@ class CurriculumPlannerTest {
                 .containsExactly(new Prerequisite("c", "b"));
     }
 
+    // 17. 어느 단원에도 없는 개념(z)은 구성에서 빠지고, 빠진 개념으로 반환
+    @Test
+    void findsConceptsMissingFromUnits() {
+        List<Unit> units = List.of(unit("세포", "a", "b"));
+        List<Concept> concepts = List.of(new Concept("a", "a 이름"), new Concept("z", "z 이름"), new Concept("b", "b 이름"));
+        CurriculumSource source = new CurriculumSource(concepts, NO_PREREQUISITES, units, NO_CANDIDATES);
+
+        CurriculumPlan plan = CurriculumPlanner.plan(source);
+
+        assertThat(plan.subtopics()).containsExactly(subtopic("세포", "a", "b"));
+        assertThat(CurriculumPlanner.findMissingConcepts(plan, source)).containsExactly("z");
+    }
+
     // 단원에 든 개념으로 개념 목록을 만들어 실행 (개념 이름: "키 이름")
     private static List<Subtopic> plan(List<Unit> units, List<Prerequisite> prerequisites,
                                        List<Candidate> candidates) {
