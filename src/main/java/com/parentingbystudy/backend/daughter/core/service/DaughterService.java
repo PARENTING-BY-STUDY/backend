@@ -84,6 +84,19 @@ public class DaughterService {
         daughter.advanceToNextYear(expectedYear);
     }
 
+    /**
+     * 월간 전환 조건을 검증한 호출자의 트랜잭션에서
+     * 딸의 현재 게임 월을 다음 달로 변경한다.
+     * (SCH-API-002, REL-API-006)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void advanceToNextMonth(long gameId, int expectedYear, int expectedMonth) {
+        Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));
+
+        daughter.advanceToNextMonth(expectedYear, expectedMonth);
+    }
+
     private Daughter findOwnedDaughterForUpdate(long memberId, long gameId) {
         Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));

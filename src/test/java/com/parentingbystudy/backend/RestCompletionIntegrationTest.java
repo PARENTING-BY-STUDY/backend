@@ -313,6 +313,121 @@ class RestCompletionIntegrationTest {
         )).isZero();
     }
 
+    @Test
+    void advancesMonthAfterCompletingLastRestSlot() throws Exception {
+
+        // 현재 월의 세 번째 휴식 행동칸을 추가한다. (SCH-API-002)
+        jdbc.update("""
+            INSERT INTO tbl_action_slot (
+                slot_id, month_plan_id, slot_no,
+                activity_type, status_code
+            )
+            VALUES (9405, 9302, 3, 'REST', 'NOT_STARTED')
+            """);
+
+        setStats(75, 80);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        // 두 번째 행동칸 완료 후에는 현재 월을 유지한다.
+        mvc.perform(restRequest(
+                        token, GAME_ID, SLOT_ID, newKey()))
+                .andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT current_game_month FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(2);
+
+        // 세 번째 행동칸을 완료한다.
+        String finalSlotKey = newKey();
+
+        mvc.perform(restRequest(
+                        token, GAME_ID, 9405L, finalSlotKey))
+                .andExpect(status().isOk());
+
+        // 월간 일정 완료 상태를 검증한다. (SCH-API-002)
+        assertThat(jdbc.queryForObject(
+                "SELECT plan_state FROM tbl_month_plan WHERE month_plan_id = 9302",
+                String.class)).isEqualTo("COMPLETED");
+
+        // 2월에서 3월로 전환되었는지 확인한다.
+        assertThat(jdbc.queryForObject(
+                "SELECT current_game_month FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(3);
+
+        // 월말 감정이 완료된 월을 기준으로 한 번 기록되었는지 확인한다.
+        assertThat(jdbc.queryForObject("""
+            SELECT emotion_code
+            FROM tbl_emotion_assessment
+            WHERE daughter_id = ?
+              AND game_year = 1
+              AND game_month = 2
+            """, String.class, GAME_ID)).isEqualTo("HAPPY");
+
+        // 동일 요청으로 월간 전환이 중복되지 않는지 확인한다. (SCH-API-002)
+        mvc.perform(restRequest(
+                        token, GAME_ID, 9405L, finalSlotKey))
+                .andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT current_game_month FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(3);
+    }
+
+    @Test
+    void advancesYearAfterCompletingLastDecemberRestSlot() throws Exception {
+
+        // 현재 육성 위치와 월간 일정을 12월로 변경한다.
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_month = 12
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        jdbc.update("""
+            UPDATE tbl_month_plan
+            SET game_month = 12
+            WHERE month_plan_id = 9302
+            """);
+
+        // 해당 연도의 수확제가 종료된 상태를 구성한다.
+        jdbc.update("""
+            INSERT INTO tbl_festival (
+                daughter_id, game_year, festival_state
+            )
+            VALUES (?, 1, 'SKIPPED')
+            """, GAME_ID);
+
+        jdbc.update("""
+            INSERT INTO tbl_action_slot (
+                slot_id, month_plan_id, slot_no,
+                activity_type, status_code
+            )
+            VALUES (9405, 9302, 3, 'REST', 'NOT_STARTED')
+            """);
+
+        setStats(75, 80);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        mvc.perform(restRequest(
+                        token, GAME_ID, SLOT_ID, newKey()))
+                .andExpect(status().isOk());
+
+        mvc.perform(restRequest(
+                        token, GAME_ID, 9405L, newKey()))
+                .andExpect(status().isOk());
+
+        // 1년차 12월에서 2년차 1월로 전환한다. (SCH-API-003)
+        assertThat(jdbc.queryForObject(
+                "SELECT current_game_year FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(2);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT current_game_month FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(1);
+    }
+
     private void setStats(int affection, int stress) {
         jdbc.update("""
                 UPDATE tbl_daughter
