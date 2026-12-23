@@ -49,6 +49,13 @@ public class Runaway {
         this.triggeredAt = triggeredAt;
     }
 
+    public void completeReturn(Instant returnedAt) {
+        if (this.returnedAt != null || returnedAt.isBefore(triggeredAt)) {
+            throw new IllegalStateException("가출 이력을 종료할 수 없습니다.");
+        }
+        this.returnedAt = returnedAt;
+    }
+
     // 시작 달을 포함한 경과 개월 계산은 다음 달 진행과 복귀 처리에서 공통으로 사용한다. (REL-API-004)
     public int elapsedMonths(int gameYear, int gameMonth) {
         return (gameYear - startGameYear) * 12 + gameMonth - startGameMonth;

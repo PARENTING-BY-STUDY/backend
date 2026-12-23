@@ -180,6 +180,15 @@ public class DaughterService {
         daughter.markRunaway();
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markReturnedFromRunaway(long memberId, long gameId) {
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+        if (daughter.getLifecycleState() != DaughterLifecycleState.RUNAWAY) {
+            throw new BusinessException(ErrorCode.NOT_RUNAWAY);
+        }
+        daughter.markReturnedFromRunaway();
+    }
+
     private void validateBirthday(DaughterCreateRequest request) {
         try {
             MonthDay.of(request.birthMonth(), request.birthDay());
