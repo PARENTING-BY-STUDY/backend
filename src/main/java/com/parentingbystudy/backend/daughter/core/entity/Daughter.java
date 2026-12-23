@@ -19,6 +19,10 @@ public class Daughter {
 
     private static final int INITIAL_AGE = 12;
     private static final int YEARS_PER_APPEARANCE_STAGE = 2;
+    private static final int FIRST_GAME_YEAR = 1;
+    private static final int FINAL_GAME_YEAR = 6;
+    private static final int FIRST_GAME_MONTH = 1;
+    private static final int FINAL_GAME_MONTH = 12;
 
     public static final int MIN_STAT = 0;
     public static final int MAX_AFFECTION = 100;
@@ -95,6 +99,23 @@ public class Daughter {
 
     public int getAge() {
         return INITIAL_AGE + currentGameYear - 1;
+    }
+
+    // 1~5년차 12월에 다음 해 1월로 전환하며 가출 상태도 유지한다. (SCH-API-003)
+    public void advanceToNextYear(int expectedYear) {
+        if (expectedYear < FIRST_GAME_YEAR || expectedYear >= FINAL_GAME_YEAR) {
+            throw new IllegalArgumentException("연차 전환은 1~5년차에서만 가능합니다.");
+        }
+
+        // 이미 전환된 연차의 중복 처리와 종료된 육성 회차의 변경을 방지한다.
+        if (currentGameYear != expectedYear
+                || currentGameMonth != FINAL_GAME_MONTH
+                || lifecycleState == DaughterLifecycleState.ENDED) {
+            throw new IllegalStateException("현재 육성 상태에서는 연차를 전환할 수 없습니다.");
+        }
+
+        this.currentGameYear = (short) (expectedYear + 1);
+        this.currentGameMonth = FIRST_GAME_MONTH;
     }
 
     public int getAppearanceStage() {
