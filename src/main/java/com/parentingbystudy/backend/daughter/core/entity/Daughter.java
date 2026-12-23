@@ -93,6 +93,13 @@ public class Daughter {
         this.sensitivity = 0;
     }
 
+    public void markRunaway() {
+        if (lifecycleState != DaughterLifecycleState.RAISING) {
+            throw new IllegalStateException("육성 중인 딸만 가출 상태로 변경할 수 있습니다.");
+        }
+        this.lifecycleState = DaughterLifecycleState.RUNAWAY;
+    }
+
     public int getAge() {
         return INITIAL_AGE + currentGameYear - 1;
     }
