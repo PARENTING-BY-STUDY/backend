@@ -48,4 +48,14 @@ public class MonthPlan {
             this.planState = MonthPlanState.PLANNING;
         }
     }
+
+    // 가출로 끝내지 못한 월간 일정은 SKIPPED로 변경하고 완료된 일정은 보존한다. (SCH-API-002, REL-API-004, REL-API-006)
+    public boolean skipIfIncomplete() {
+        if (planState == MonthPlanState.COMPLETED) {
+            return false;
+        }
+
+        this.planState = MonthPlanState.SKIPPED;
+        return true;
+    }
 }
