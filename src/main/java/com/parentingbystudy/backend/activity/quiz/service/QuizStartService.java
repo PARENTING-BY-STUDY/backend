@@ -27,7 +27,6 @@ import java.util.List;
 @RequiredArgsConstructor
 public class QuizStartService {
 
-    private static final int OX_TIME_LIMIT_SEC = 8;
     private static final int PERFECT_BONUS_STRESS_LIMIT = 140;
 
     private final QuizStartValidationService validationService;
@@ -117,7 +116,7 @@ public class QuizStartService {
         String quizType = toQuizType(activityType);
 
         Integer timeLimitSec = activityType == ActivityType.TIMED_OX
-                ? OX_TIME_LIMIT_SEC
+                ? TimedOxGradingService.TIME_LIMIT_SECONDS
                 : null;
 
         boolean perfectBonusEligible =

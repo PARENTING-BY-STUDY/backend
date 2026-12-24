@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 
 import java.time.Instant;
+import java.util.Objects;
 
 @Getter
 @Entity
@@ -79,5 +80,29 @@ public class SlotQuestion {
         if (this.openedAt == null) {
             this.openedAt = openedAt;
         }
+    }
+
+    // 시간 내에 제출한 O/X 선택값과 채점 결과를 기록한다. (ACT-API-003)
+    public void submitTimedOxAnswer(
+            boolean answer, boolean correct, short stressDelta, Instant answeredAt) {
+        recordTimedOxResult(answer, correct, stressDelta, answeredAt);
+    }
+
+    // 시간 초과는 선택값 없이 오답으로 기록한다. (ACT-API-003)
+    public void timeOutTimedOxAnswer(short stressDelta, Instant answeredAt) {
+        recordTimedOxResult(null, false, stressDelta, answeredAt);
+    }
+
+    private void recordTimedOxResult(
+            Boolean answer, boolean correct, short stressDelta, Instant answeredAt) {
+        if (openedAt == null || answerState != null) {
+            throw new IllegalStateException("공개된 미응답 문항만 처리할 수 있습니다.");
+        }
+
+        this.answeredAt = Objects.requireNonNull(answeredAt, "answeredAt");
+        this.truthValue = answer;
+        this.correct = correct;
+        this.stressDelta = stressDelta;
+        this.answerState = answer == null ? "TIMED_OUT" : "SUBMITTED";
     }
 }
