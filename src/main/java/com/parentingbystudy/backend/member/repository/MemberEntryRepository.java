@@ -60,6 +60,19 @@ public class MemberEntryRepository {
         ));
     }
 
+    // 회원의 최초 엔딩 시각이 비어 있는 경우에만 기록한다. (END-API-001)
+    public void recordFirstEndingIfAbsent(long memberId, Instant judgedAt) {
+        entityManager.createNativeQuery("""
+                        UPDATE tbl_member
+                        SET first_ending_at = :judgedAt
+                        WHERE member_id = :memberId
+                          AND first_ending_at IS NULL
+                        """)
+                .setParameter("memberId", memberId)
+                .setParameter("judgedAt", judgedAt.atOffset(ZoneOffset.UTC))
+                .executeUpdate();
+    }
+
     public record EntryState(Long gameId, boolean endingSeen, boolean subscribed, Instant deleteScheduledAt) {
     }
 }

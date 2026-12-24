@@ -104,6 +104,15 @@ public class Daughter {
         this.lifecycleState = DaughterLifecycleState.RUNAWAY;
     }
 
+    // 육성 중이거나 가출 중인 딸의 엔딩을 확정한다. (END-API-001)
+    public void markEnded() {
+        if (lifecycleState != DaughterLifecycleState.RAISING
+                && lifecycleState != DaughterLifecycleState.RUNAWAY) {
+            throw new IllegalStateException("현재 육성 상태에서는 엔딩을 확정할 수 없습니다.");
+        }
+        this.lifecycleState = DaughterLifecycleState.ENDED;
+    }
+
     public void markReturnedFromRunaway() {
         if (lifecycleState != DaughterLifecycleState.RUNAWAY) {
             throw new IllegalStateException("가출 중인 딸만 복귀할 수 있습니다.");

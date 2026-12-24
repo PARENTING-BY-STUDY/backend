@@ -13,10 +13,12 @@ import com.parentingbystudy.backend.relationship.repository.RunawayRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -44,6 +46,13 @@ public class RunawayReturnService {
         return idempotencyService.execute(memberId, key, true, operation, gameId, null,
                 () -> resourceAccessService.requireGame(memberId, gameId),
                 () -> new IdempotencyResult<>(HttpStatus.OK.value(), applyReturn(memberId, gameId)));
+    }
+
+    // 가출 중인 경우 엔딩 판정 시각을 가출 종료 시각으로 기록한다. (END-API-001)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeForEnding(long gameId, Instant judgedAt) {
+        runawayRepository.findByDaughterIdAndReturnedAtIsNull(gameId)
+                .ifPresent(runaway -> runaway.completeReturn(judgedAt));
     }
 
     private RunawayReturnResponse applyReturn(long memberId, long gameId) {

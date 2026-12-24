@@ -193,6 +193,13 @@ public class DaughterService {
         daughter.markRunaway();
     }
 
+    // 딸의 소유권을 확인한 후 육성 상태를 ENDED로 변경한다. (END-API-001)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markEnded(long memberId, long gameId) {
+        Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
+        daughter.markEnded();
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void markReturnedFromRunaway(long memberId, long gameId) {
         Daughter daughter = findOwnedDaughterForUpdate(memberId, gameId);
