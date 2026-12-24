@@ -76,7 +76,6 @@ public class EndingService {
 
         Decision decision = endingPolicy.decide(input, endingJudgmentRepository.findCatalog());
 
-
         // 지급·잠금 엔딩과 판정 당시 구독 상태를 기록한다.
         EndingResult result = new EndingResult(
                 gameId,
