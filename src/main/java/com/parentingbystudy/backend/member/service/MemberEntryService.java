@@ -8,9 +8,11 @@ import com.parentingbystudy.backend.member.repository.MemberEntryRepository;
 import com.parentingbystudy.backend.member.repository.MemberEntryRepository.EntryState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -38,5 +40,11 @@ public class MemberEntryService {
         NextScreen nextScreen = state.endingSeen() && !state.subscribed()
                 ? NextScreen.SUBSCRIPTION : NextScreen.CREATE_DAUGHTER;
         return new MemberEntryResponse(null, state.endingSeen(), state.subscribed(), nextScreen, null);
+    }
+
+    // 엔딩 확정 시 회원의 최초 엔딩 시각을 기록한다. (END-API-001)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordFirstEndingIfAbsent(long memberId, Instant judgedAt) {
+        repository.recordFirstEndingIfAbsent(memberId, judgedAt);
     }
 }
