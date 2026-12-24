@@ -84,6 +84,16 @@ public class Festival {
                 .build();
     }
 
+    // 가출로 10월 수확제에 불참한 경우 해당 연차의 기록을 생성한다. (SCH-API-002, REL-API-006)
+    public static Festival startRunawayAbsent(Long daughterId, int gameYear) {
+        return Festival.builder()
+                .daughterId(daughterId)
+                .gameYear(gameYear)
+                .festivalState(FestivalState.RUNAWAY_ABSENT)
+                .contentRetryCount(0)
+                .build();
+    }
+
     public boolean hasSelectedEvent() {
         return eventKind != null || festivalState == FestivalState.IN_PROGRESS;
     }
@@ -122,6 +132,26 @@ public class Festival {
                 .eventKind(null)
                 .festivalState(FestivalState.SKIPPED)
                 .contentState(null)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    // 종목 선택 전 수확제를 가출 불참으로 변경한다. (SCH-API-002, REL-API-006)
+    public Festival markRunawayAbsent() {
+        if (festivalState == FestivalState.RUNAWAY_ABSENT) {
+            return this;
+        }
+
+        if (festivalState != FestivalState.PENDING) {
+            throw new IllegalStateException("종목 선택 전 수확제만 가출 불참으로 변경할 수 있습니다.");
+        }
+
+        return toBuilder()
+                .eventKind(null)
+                .festivalState(FestivalState.RUNAWAY_ABSENT)
+                .contentState(null)
+                .contentRetryCount(0)
                 .contentFailureReason(null)
                 .contentFailureStep(null)
                 .build();
