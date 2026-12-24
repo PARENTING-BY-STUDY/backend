@@ -14,6 +14,18 @@ public class QuizSubjectRepository {
     private final JdbcClient jdbcClient;
     private final EntityManager entityManager;
 
+    // 진행 중인 행동칸에 연결된 회원 과목 ID를 조회한다. (ACT-API-011)
+    public Optional<Long> findDocumentIdByProgressId(long progressId) {
+        return jdbcClient.sql("""
+                        SELECT material_id
+                        FROM tbl_subject_progress
+                        WHERE progress_id = :progressId
+                        """)
+                .param("progressId", progressId)
+                .query(Long.class)
+                .optional();
+    }
+
     // 답안 처리 중 과목의 삭제·잠금 상태와 학습 진도가 동시에 변경되지 않도록 잠근다. (ACT-API-004)
     public Optional<Long> findDocumentIdByProgressIdForUpdate(long progressId) {
         return jdbcClient.sql("""

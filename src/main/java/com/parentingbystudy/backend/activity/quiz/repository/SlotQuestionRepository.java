@@ -50,4 +50,7 @@ public interface SlotQuestionRepository extends JpaRepository<SlotQuestion, Long
             @Param("memberId") long memberId,
             @Param("gameId") long gameId,
             @Param("attemptId") long attemptId);
+
+    // 저장된 문항과 처리 상태를 출제 순서대로 조회한다. (ACT-API-011)
+    List<SlotQuestion> findBySlotIdOrderByQuestionNoAsc(Long slotId);
 }

@@ -91,7 +91,8 @@ public class TimedOxAnswerService {
     private TimedOxAnswerResponse applyAnswer(
             long memberId, long gameId, long attemptId, long questionId,
             boolean submittedAnswer, Instant receivedAt) {
-        LockedAttempt attempt = lockAttempt(memberId, gameId, attemptId);
+        LockedAttempt attempt = lockAttempt(
+                memberId, gameId, attemptId, ErrorCode.QUIZ_ATTEMPT_NOT_FOUND);
         List<SlotQuestion> questions = slotQuestionRepository.findBySlotIdForUpdate(attemptId);
 
         SlotQuestion question = questions.stream()
@@ -99,31 +100,85 @@ public class TimedOxAnswerService {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
 
-        // 새 요청 키로 이미 제출 처리된 문항에 다시 답할 수 없다. (ACT-API-003)
         if (question.getAnswerState() != null) {
             throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
+        if (!isAnswerableSlot(attempt)) {
+            throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
+        }
 
-        validateSlot(attempt);
-
-        List<SlotQuestion> unanswered = questions.stream()
-                .filter(item -> item.getAnswerState() == null)
-                .toList();
+        List<SlotQuestion> unanswered = unansweredQuestions(questions);
         if (unanswered.getFirst() != question) {
             throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         }
 
-        validateSubject(memberId, attempt.slot());
+        validateSubject(memberId, attempt.slot(), ErrorCode.SLOT_STATE_INVALID);
+        SlotQuestion next = requireNextQuestion(unanswered);
+        Grade grade = gradingService.grade(question, submittedAnswer, receivedAt);
+        AppliedAnswer applied = applyGradedAnswer(
+                memberId, gameId, attempt, question, next, grade, submittedAnswer);
 
-        // 종료와 보상 연동 전까지 마지막 문항의 일부 반영을 방지한다. (ACT-API-006, ACT-API-007)
-        if (unanswered.size() == 1) {
+        DaughterStats stats = daughterService.getStatsForUpdate(memberId, gameId);
+        return new TimedOxAnswerResponse(
+                Long.toString(questionId),
+                grade.correct(),
+                applied.stressDelta(),
+                false,
+                new Stats(
+                        stats.affection(), stats.knowledge(), stats.logic(),
+                        stats.agility(), stats.sensitivity(), stats.stress()),
+                false,
+                applied.nextQuestion());
+    }
+
+    // 조회에서 확인한 문항이 잠금 후에도 현재 미응답 문항일 때만 확정한다. (ACT-API-011)
+    @Transactional
+    public void expireCurrentQuestion(
+            long memberId, long gameId, long slotId,
+            long observedQuestionId, Instant checkedAt) {
+        LockedAttempt attempt = lockAttempt(
+                memberId, gameId, slotId, ErrorCode.SLOT_NOT_FOUND);
+        if (!isAnswerableSlot(attempt)) {
+            return;
+        }
+
+        List<SlotQuestion> unanswered =
+                unansweredQuestions(slotQuestionRepository.findBySlotIdForUpdate(slotId));
+        if (unanswered.isEmpty()) {
+            return;
+        }
+
+        SlotQuestion current = unanswered.getFirst();
+        if (current.getSlotQuestionId() != observedQuestionId
+                || !gradingService.isExpired(current.getOpenedAt(), checkedAt)) {
+            return;
+        }
+
+        validateSubject(memberId, attempt.slot(), ErrorCode.INTERNAL_SERVER_ERROR);
+        SlotQuestion next = requireNextQuestion(unanswered);
+        applyGradedAnswer(memberId, gameId, attempt, current, next,
+                gradingService.timeoutGrade(), null);
+    }
+
+    private List<SlotQuestion> unansweredQuestions(List<SlotQuestion> questions) {
+        return questions.stream().filter(question -> question.getAnswerState() == null).toList();
+    }
+
+    private SlotQuestion requireNextQuestion(List<SlotQuestion> unanswered) {
+        // 마지막 문항은 퀴즈 종료 서비스와 함께 확정한다. (ACT-API-006, ACT-API-007)
+        if (unanswered.size() < 2) {
             throw new BusinessException(
                     ErrorCode.INTERNAL_SERVER_ERROR,
                     "마지막 문항의 퀴즈 종료 연동이 필요합니다.",
                     List.of());
         }
+        return unanswered.get(1);
+    }
 
-        Grade grade = gradingService.grade(question, submittedAnswer, receivedAt);
+    // 제출과 조회 모두 실제 스트레스 반영량으로 문항을 한 번만 확정한다. (ACT-API-003, ACT-API-011)
+    private AppliedAnswer applyGradedAnswer(
+            long memberId, long gameId, LockedAttempt attempt,
+            SlotQuestion question, SlotQuestion next, Grade grade, Boolean submittedAnswer) {
         StatChangeResult change = daughterService.changeStats(
                 memberId, gameId, 0, grade.requestedStressDelta());
 
@@ -138,63 +193,48 @@ public class TimedOxAnswerService {
         }
 
         NextQuestion nextQuestion = openNextQuestion(
-                gameId, attempt, unanswered.get(1), change.stress(), processedAt);
-        DaughterStats stats = daughterService.getStatsForUpdate(memberId, gameId);
-
-        // MVP에서는 스트레스 방어권을 사용하지 않는다. (ACT-012)
-        return new TimedOxAnswerResponse(
-                Long.toString(questionId),
-                grade.correct(),
-                change.stressDelta(),
-                false,
-                new Stats(
-                        stats.affection(), stats.knowledge(), stats.logic(),
-                        stats.agility(), stats.sensitivity(), stats.stress()),
-                false,
-                nextQuestion);
+                gameId, attempt, next, change.stress(), processedAt);
+        return new AppliedAnswer(change.stressDelta(), nextQuestion);
     }
 
-    private LockedAttempt lockAttempt(long memberId, long gameId, long attemptId) {
+    private LockedAttempt lockAttempt(
+            long memberId, long gameId, long attemptId, ErrorCode missingSlotCode) {
         DaughterState daughter = daughterService.getDaughterForUpdate(memberId, gameId);
 
         Long monthPlanId = actionSlotRepository
                 .findMonthPlanIdBySlotIdAndDaughterId(attemptId, gameId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+                .orElseThrow(() -> new BusinessException(missingSlotCode));
 
         MonthPlan monthPlan = monthPlanRepository.findByMonthPlanIdForUpdate(monthPlanId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+                .orElseThrow(() -> new BusinessException(missingSlotCode));
 
         ActionSlot slot = actionSlotRepository.findBySlotIdForUpdate(attemptId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+                .orElseThrow(() -> new BusinessException(missingSlotCode));
 
         if (!monthPlanId.equals(slot.getMonthPlanId())) {
-            throw new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND);
+            throw new BusinessException(missingSlotCode);
         }
 
         return new LockedAttempt(daughter, monthPlan, slot);
     }
 
-    // 현재 진행 중인 월과 O/X 행동칸에서만 제출할 수 있다. (ACT-API-003)
-    private void validateSlot(LockedAttempt attempt) {
+    private boolean isAnswerableSlot(LockedAttempt attempt) {
         DaughterState daughter = attempt.daughter();
         MonthPlan monthPlan = attempt.monthPlan();
         ActionSlot slot = attempt.slot();
 
-        if (daughter.lifecycleState() != DaughterLifecycleState.RAISING
-                || monthPlan.getGameYear() != daughter.year()
-                || monthPlan.getGameMonth() != daughter.month()
-                || monthPlan.getPlanState() != MonthPlanState.IN_PROGRESS
-                || slot.getActivityType() != ActivityType.TIMED_OX
-                || slot.getStatus() != ActionSlotStatus.IN_PROGRESS
-                || slot.getSubtopicId() == null
-                || actionSlotRepository.existsByMonthPlanIdAndSlotNoLessThanAndStatusNot(
-                slot.getMonthPlanId(), slot.getSlotNo(), ActionSlotStatus.COMPLETED)) {
-            throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
-        }
+        return daughter.lifecycleState() == DaughterLifecycleState.RAISING
+                && monthPlan.getGameYear() == daughter.year()
+                && monthPlan.getGameMonth() == daughter.month()
+                && monthPlan.getPlanState() == MonthPlanState.IN_PROGRESS
+                && slot.getActivityType() == ActivityType.TIMED_OX
+                && slot.getStatus() == ActionSlotStatus.IN_PROGRESS
+                && slot.getSubtopicId() != null
+                && !actionSlotRepository.existsByMonthPlanIdAndSlotNoLessThanAndStatusNot(
+                slot.getMonthPlanId(), slot.getSlotNo(), ActionSlotStatus.COMPLETED);
     }
 
-    // 새 답안에서만 과목 소유권, 삭제, 잠금 및 READY 상태를 다시 확인한다. (ACT-API-003)
-    private void validateSubject(long memberId, ActionSlot slot) {
+    private void validateSubject(long memberId, ActionSlot slot, ErrorCode notReadyCode) {
         Long progressId = slot.getProgressId();
         if (progressId == null) {
             throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
@@ -204,11 +244,13 @@ public class TimedOxAnswerService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
 
         resourceAccessService.requireUsableDocument(memberId, documentId);
-
         if (documentProcessingStatusService.getProcessingStatus(memberId, documentId).status()
                 != Status.READY) {
-            throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
+            throw new BusinessException(notReadyCode);
         }
+    }
+
+    private record AppliedAnswer(int stressDelta, NextQuestion nextQuestion) {
     }
 
     private NextQuestion openNextQuestion(

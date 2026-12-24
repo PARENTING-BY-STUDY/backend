@@ -119,9 +119,7 @@ public class QuizStartService {
                 ? TimedOxGradingService.TIME_LIMIT_SECONDS
                 : null;
 
-        boolean perfectBonusEligible =
-                activityType != ActivityType.WRITTEN_ANSWER
-                        && initialStress < PERFECT_BONUS_STRESS_LIMIT;
+        boolean perfectBonusEligible = isPerfectBonusEligible(activityType, initialStress);
 
         List<Choice> choices =
                 activityType == ActivityType.MULTIPLE_CHOICE
@@ -150,12 +148,19 @@ public class QuizStartService {
     }
 
     // DB에서 사용하는 활동 종류를 API 명세의 퀴즈 유형으로 변환한다.
-    private String toQuizType(ActivityType activityType) {
+    static String toQuizType(ActivityType activityType) {
         return switch (activityType) {
             case TIMED_OX -> "TRUE_FALSE";
             case MULTIPLE_CHOICE -> "MULTIPLE_CHOICE";
             case WRITTEN_ANSWER -> "SUBJECTIVE";
             default -> throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         };
+    }
+
+    // 시작 스트레스와 퀴즈 유형으로 만점 보너스 자격을 판단한다. (ACT-API-002, ACT-API-011)
+    static boolean isPerfectBonusEligible(ActivityType activityType, int initialStress) {
+        return (activityType == ActivityType.TIMED_OX
+                || activityType == ActivityType.MULTIPLE_CHOICE)
+                && initialStress < PERFECT_BONUS_STRESS_LIMIT;
     }
 }

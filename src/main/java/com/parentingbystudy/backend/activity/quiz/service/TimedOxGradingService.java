@@ -27,13 +27,23 @@ public class TimedOxGradingService {
             throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         }
 
-        if (receivedAt.isAfter(openedAt.plusSeconds(TIME_LIMIT_SECONDS))) {
-            return new Grade(true, false, INCORRECT_STRESS_DELTA);
+        if (isExpired(openedAt, receivedAt)) {
+            return timeoutGrade();
         }
 
         boolean correct = answer == readTruthAnswer(question);
         int requestedStressDelta = correct ? CORRECT_STRESS_DELTA : INCORRECT_STRESS_DELTA;
         return new Grade(false, correct, requestedStressDelta);
+    }
+
+    // 제출과 진행 조회에서 같은 8초 경계를 적용한다. (ACT-API-003, ACT-API-011)
+    boolean isExpired(Instant openedAt, Instant checkedAt) {
+        return openedAt != null
+                && checkedAt.isAfter(openedAt.plusSeconds(TIME_LIMIT_SECONDS));
+    }
+
+    Grade timeoutGrade() {
+        return new Grade(true, false, INCORRECT_STRESS_DELTA);
     }
 
     // 출제 당시 보존한 정답으로 채점한다. (ACT-API-002, ACT-API-003)
