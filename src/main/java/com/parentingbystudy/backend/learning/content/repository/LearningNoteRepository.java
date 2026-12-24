@@ -49,6 +49,34 @@ public class LearningNoteRepository {
                 .getResultList();
     }
 
+    // 현재 장과 이미 공개된 이전 장에 어떤 개념이 들어 있는지 찾는다. (DOC-011)
+    // 노트 장이 공개된 소주제(tbl_chapter_unlock)를 "이미 배운 단원"으로 본다. (REQ-DOC-12)
+    // documentId는 회원 과목 번호이고 sourceId는 공통 자료 번호다. 개념 관계는 sourceId로 저장되어 있어 함께 돌려준다.
+    public List<ConceptRow> findUnlockedConcepts(long memberId, long documentId) {
+        return entityManager.unwrap(Session.class).createNativeQuery("""
+                SELECT m.source_id, s.subtopic_id, c.concept_key
+                FROM tbl_member_material m
+                JOIN tbl_subject_progress p ON p.material_id = m.material_id
+                -- cur: 지금 배우는 소주제. 아래에서 이보다 앞에 있는 소주제만 고르는 기준으로 쓴다.
+                JOIN tbl_subtopic cur ON cur.subtopic_id = p.current_subtopic_id AND cur.source_id = m.source_id
+                -- 공개 기록과 연결해 아직 배우지 않은 소주제를 뺀다.
+                JOIN tbl_chapter_unlock u ON u.progress_id = p.progress_id
+                JOIN tbl_subtopic s ON s.subtopic_id = u.subtopic_id AND s.source_id = m.source_id
+                JOIN tbl_subtopic_concept c ON c.subtopic_id = s.subtopic_id
+                WHERE m.material_id = :documentId AND m.member_id = :memberId
+                  AND m.removed_at IS NULL AND NOT m.quota_locked
+                  AND (s.subtopic_id = cur.subtopic_id OR s.sort_no < cur.sort_no)
+                ORDER BY s.sort_no, s.subtopic_id, c.concept_key
+                """, ConceptRow.class)
+                .setParameter("memberId", memberId)
+                .setParameter("documentId", documentId)
+                .getResultList();
+    }
+
+    // 장 1개에 들어 있는 개념 1개. conceptKey는 Neo4j의 Concept.key와 같은 값이다. (ERD 22)
+    public record ConceptRow(Long sourceId, Long chapterId, String conceptKey) {
+    }
+
     public record Subject(Long memberId, Boolean locked, Long currentId) {
     }
 

@@ -7,9 +7,17 @@ import com.parentingbystudy.backend.global.error.GlobalExceptionHandler;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.MemberPrincipal;
+import com.parentingbystudy.backend.integration.ai.client.ConceptGraphClient;
+import com.parentingbystudy.backend.integration.ai.dto.ConceptGraphResponse;
+import com.parentingbystudy.backend.integration.ai.dto.ConceptGraphResponse.Concept;
+import com.parentingbystudy.backend.integration.ai.dto.ConceptGraphResponse.Confusion;
+import com.parentingbystudy.backend.integration.ai.dto.ConceptGraphResponse.Hierarchy;
+import com.parentingbystudy.backend.integration.ai.dto.ConceptGraphResponse.Prerequisite;
 import com.parentingbystudy.backend.learning.content.controller.LearningNoteController;
+import com.parentingbystudy.backend.learning.content.dto.response.LearningNoteResponse.Link;
 import com.parentingbystudy.backend.learning.content.dto.response.LearningNoteResponse.Source;
 import com.parentingbystudy.backend.learning.content.repository.LearningNoteRepository;
+import com.parentingbystudy.backend.learning.content.repository.LearningNoteRepository.ConceptRow;
 import com.parentingbystudy.backend.learning.progress.repository.SubtopicEntryRepository;
 import com.parentingbystudy.backend.learning.progress.service.EntryIdempotency;
 import com.parentingbystudy.backend.learning.progress.service.SubtopicEntryService;
@@ -32,22 +40,26 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes = LearningNoteIntegrationTest.Config.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = "spring.config.name=learning-integration-test")
-@Transactional
+// 노트 열람은 항상 새 트랜잭션에서 읽으므로 테스트를 @Transactional로 묶으면 준비한 데이터가 보이지 않는다.
+// 그래서 데이터를 실제로 저장하고, 매 테스트를 시작할 때 이 테스트 전용 DB(Testcontainers)를 비운다.
 class LearningNoteIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
@@ -73,20 +85,29 @@ class LearningNoteIntegrationTest {
     private DaughterService daughterService;
     @MockitoBean
     private MonthPlanRepository monthPlans;
+    // 실제 AI 서버를 부르지 않도록 가짜로 바꾼다. 테스트마다 돌려줄 관계를 정한다. (AI-API-009)
+    @MockitoBean
+    private ConceptGraphClient conceptGraphClient;
 
     private final JdbcTemplate db;
     private final LearningNoteService notes;
+    private final LearningNoteRepository repository;
     private final SubtopicEntryService entry;
+    private final TransactionTemplate transaction;
 
     @Autowired
-    LearningNoteIntegrationTest(JdbcTemplate db, LearningNoteService notes, SubtopicEntryService entry) {
+    LearningNoteIntegrationTest(JdbcTemplate db, LearningNoteService notes, LearningNoteRepository repository,
+                                SubtopicEntryService entry, TransactionTemplate transaction) {
         this.db = db;
         this.notes = notes;
+        this.repository = repository;
         this.entry = entry;
+        this.transaction = transaction;
     }
 
     @BeforeEach
     void prepareSharedSource() {
+        db.execute("TRUNCATE TABLE tbl_member, tbl_source RESTART IDENTITY CASCADE");
         db.execute("""
                 INSERT INTO tbl_member (member_id,nickname,terms_agreed_at,privacy_agreed_at,free_hint_next_reset_at)
                 VALUES (101,'첫회원',now(),now(),now()), (102,'둘회원',now(),now(),now());
@@ -162,6 +183,81 @@ class LearningNoteIntegrationTest {
         assertEquals(List.of("503", "501"), note.chapters().stream().map(c -> c.chapterId()).toList());
         assertEquals("식물 · 7~9줄", note.chapters().getLast().blocks().getFirst().sources().getFirst().locator());
         assertTrue(note.links().isEmpty());
+    }
+
+    @Test
+    void findsConceptsOnlyFromCurrentAndUnlockedEarlierChapters() {
+        // 장 순서는 503(1번), 501(2번), 502(3번)이고, 첫 회원은 지금 501을 배우고 있다.
+        db.update("""
+                INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key)
+                VALUES (503,'빛'), (501,'광합성'), (501,'엽록체'), (502,'세포 호흡')
+                """);
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501)");
+        // 503은 앞 장이지만 아직 공개되지 않았으므로 나오지 않는다.
+        assertEquals(List.of(new ConceptRow(301L, 501L, "광합성"), new ConceptRow(301L, 501L, "엽록체")),
+                repository.findUnlockedConcepts(101, 401));
+
+        // 503과 502를 공개해도 현재 장보다 뒤에 있는 502는 나오지 않는다.
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,503),(601,502)");
+        assertEquals(List.of(new ConceptRow(301L, 503L, "빛"), new ConceptRow(301L, 501L, "광합성"),
+                new ConceptRow(301L, 501L, "엽록체")), repository.findUnlockedConcepts(101, 401));
+
+        // 같은 원본 자료를 쓰는 다른 회원의 공개 기록은 섞이지 않고, 남의 과목은 조회되지 않는다.
+        assertEquals(List.of(new ConceptRow(301L, 502L, "세포 호흡")), repository.findUnlockedConcepts(102, 402));
+        assertTrue(repository.findUnlockedConcepts(102, 401).isEmpty());
+    }
+
+    // DB의 개념과 AI 서버의 관계가 실제로 이어져 노트에 나오는지 확인한다. (DOC-011)
+    @Test
+    void noteLinksOnlyUnlockedPreviousChapter() {
+        db.update("""
+                INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key)
+                VALUES (503,'빛'), (501,'광합성'), (502,'세포 호흡')
+                """);
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501)");
+        // 회원 과목 번호 401이 아니라 공통 자료 번호 301로 물어봐야 이 결과를 받는다.
+        when(conceptGraphClient.getConceptGraph(301)).thenReturn(new ConceptGraphResponse("301", "1",
+                List.of(new Concept("빛", "빛"), new Concept("광합성", "광합성"), new Concept("세포 호흡", "세포 호흡")),
+                List.of(new Prerequisite("빛", "광합성"), new Prerequisite("광합성", "세포 호흡")),
+                List.of(new Hierarchy("빛", "광합성"), new Hierarchy("세포 호흡", "광합성")),
+                List.of(new Confusion("광합성", "빛"), new Confusion("광합성", "세포 호흡")),
+                List.of(), List.of()));
+
+        // 앞 장(503)이 아직 공개되지 않았으면 관계가 있어도 보여 주지 않는다.
+        assertTrue(notes.read(101, 201, 401).links().isEmpty());
+
+        // 공개한 뒤에는 앞 장만 연결된다. 뒤 장(502)과의 관계는 "이전 단원"이 아니므로 나오지 않는다.
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,503)");
+        // 같은 두 개념 사이에 관계가 여러 종류면 종류마다 하나씩 보여 준다.
+        assertEquals(List.of(new Link("503", "PREREQUISITE", "빛 → 광합성의 선행 개념"),
+                        new Link("503", "HIERARCHY", "빛 → 광합성의 상위 개념"),
+                        new Link("503", "CONFUSION", "광합성 ↔ 빛, 헷갈리기 쉬운 개념")),
+                notes.read(101, 201, 401).links());
+    }
+
+    @Test
+    void callsAiServerOutsideTransactionEvenWhenCallerHasOne() {
+        db.update("INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key) VALUES (503,'빛'), (501,'광합성')");
+        db.update("UPDATE tbl_subject_progress SET current_subtopic_id=501 WHERE progress_id=601");
+        db.update("INSERT INTO tbl_chapter_unlock(progress_id,subtopic_id) VALUES (601,501),(601,503)");
+        // AI 서버를 부르는 순간 트랜잭션이 열려 있는지 기록한다. 처음 값을 true로 두어 호출이 없었던 경우도 잡아낸다.
+        AtomicBoolean activeWhileCalling = new AtomicBoolean(true);
+        when(conceptGraphClient.getConceptGraph(301)).thenAnswer(call -> {
+            activeWhileCalling.set(TransactionSynchronizationManager.isActualTransactionActive());
+            return new ConceptGraphResponse("301", "1", List.of(new Concept("빛", "빛"), new Concept("광합성", "광합성")),
+                    List.of(new Prerequisite("빛", "광합성")), List.of(), List.of(), List.of(), List.of());
+        });
+
+        // 나중에 다른 @Transactional 서비스가 노트 열람을 부르는 상황이다. notes는 실제 Spring 프록시를 거친 객체다.
+        transaction.executeWithoutResult(status -> {
+            assertEquals(1, notes.read(101, 201, 401).links().size());
+            // 노트를 다 읽은 뒤에는 멈췄던 바깥 트랜잭션이 다시 이어져야 한다.
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+        });
+
+        assertFalse(activeWhileCalling.get());
     }
 
     @Test
