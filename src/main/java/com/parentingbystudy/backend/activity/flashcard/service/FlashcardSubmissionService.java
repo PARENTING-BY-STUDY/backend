@@ -17,6 +17,8 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.learning.content.service.FlashcardBoxSaveService;
 import com.parentingbystudy.backend.learning.progress.service.FlashcardRewardService;
+import com.parentingbystudy.backend.schedule.service.MonthCompletionService;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -45,10 +47,14 @@ public class FlashcardSubmissionService {
     private final DaughterService daughterService;
     private final ResourceAccessService resourceAccessService;
     private final IdempotencyService idempotencyService;
+    // 행동칸을 마친 뒤 그 달을 끝낼지 판단하고 다음 달로 넘긴다. (SCH-API-002)
+    private final MonthCompletionService monthCompletionService;
+    // 행동칸 엔티티를 DB의 최신 값으로 다시 읽을 때 쓴다.
+    private final EntityManager entityManager;
     private final Clock clock;
 
     /**
-     * 카드 3장의 선택, 보관, 첫 완료 보상과 행동칸 완료를 한 트랜잭션에서 처리한다.
+     * 카드 3장의 선택, 보관, 첫 완료 보상, 행동칸 완료와 월간 전환을 한 트랜잭션에서 처리한다.
      * 같은 요청 키와 같은 선택으로 재시도하면 처음 결과를 반환한다. (ACT-API-001)
      */
     @Transactional
@@ -65,7 +71,8 @@ public class FlashcardSubmissionService {
                         complete(memberId, gameId, slotId, decisions)));
     }
 
-    // 실제 완료 처리. 중간에 실패하면 선택, 보관, 보상, 완료가 모두 취소된다.
+    // 실제 완료 처리. 중간에 실패하면 선택, 보관, 보상, 완료, 월간 전환이 모두 취소된다.
+    // 그래서 "행동칸은 끝났는데 달은 넘어가지 않은" 어중간한 상태가 남지 않고, 회원은 같은 요청을 다시 보낼 수 있다.
     private FlashcardSubmissionResponse complete(long memberId, long gameId, long slotId,
                                                  SortedMap<Long, String> decisions) {
         // 1. 행동칸을 잠그고 지금 제출할 수 있는 상태인지 확인한다.
@@ -99,12 +106,30 @@ public class FlashcardSubmissionService {
         int knowledgeDelta = applyFirstReward(memberId, gameId, slot);
         repository.saveResult(slotId, knowledgeDelta, now);
         // 6. 행동칸을 완료로 바꾼다.
-        // TODO: 월간 진행 전환과 소주제 자동 전환이 구현되면 완료 직후 같은 트랜잭션에서 연결한다.
-        //  소주제 넘김 자격(같은 소주제 3칸 사용 등)은 다음 소주제로 넘기기와 같은 기준을 쓴다. (SCH-API-002, SCH-API-004)
         if (repository.completeSlot(slotId) != 1) {
             throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         }
+        // TODO: 소주제 자동 전환이 구현되면 여기에서 월간 전환보다 먼저 연결할지 함께 정한다.
+        //  소주제 넘김 자격(같은 소주제 3칸 사용 등)은 다음 소주제로 넘기기와 같은 기준을 쓴다. (SCH-API-002, SCH-API-004)
+
+        // 7. 이번 달의 행동칸을 모두 마쳤으면 다음 달로 넘어간다.
+        finishMonthIfCompleted(memberId, gameId, locked);
         return new FlashcardSubmissionResponse(knowledgeDelta, 0, keptCards.size());
+    }
+
+    // 방금 마친 행동칸을 월간 전환 기능에 알린다. (SCH-API-002)
+    // 남은 행동칸이 있는지, 가출·감정 재판정이 필요한지, 다음 달로 갈지는 모두 그쪽에서 판단한다.
+    // 여기서 "세 번째 칸인가?"를 따로 검사하면 같은 규칙이 두 곳에 생기므로, 칸 번호와 상관없이 매번 부른다.
+    private void finishMonthIfCompleted(long memberId, long gameId, LockedSlot locked) {
+        // completeSlot은 SQL로 DB만 바꾸므로, 1번에서 읽어 둔 행동칸 객체에는 아직 "진행 중"이 남아 있다.
+        // JPA는 같은 트랜잭션에서 이미 읽은 객체를 다시 쓰기 때문에, 이대로 부르면 월간 전환이 옛 상태를 보고
+        // 아직 끝나지 않은 칸으로 판단해 오류 없이 그냥 끝난다. 그래서 먼저 DB의 최신 값으로 다시 읽는다.
+        entityManager.refresh(locked.slot());
+
+        // 연차와 월은 이 행동칸이 속한 일정의 값을 넘긴다. 딸의 현재 연·월과 다르면 전환하지 않아,
+        // 늦게 도착한 완료 처리가 엉뚱한 달을 넘기는 일을 막는다.
+        monthCompletionService.handleActionCompletion(memberId, gameId,
+                locked.monthPlan().getGameYear(), locked.monthPlan().getGameMonth(), locked.slot().getSlotId());
     }
 
     // 상한 때문에 실제로 오르지 않아도 지급한 것으로 기록해 이후 다시 주지 않는다. (ACT-001)
