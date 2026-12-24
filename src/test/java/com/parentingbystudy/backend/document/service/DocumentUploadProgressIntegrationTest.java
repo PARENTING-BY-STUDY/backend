@@ -1,6 +1,5 @@
 package com.parentingbystudy.backend.document.service;
 
-import com.parentingbystudy.backend.document.service.DocumentUploadService.RegistrationResult;
 import com.parentingbystudy.backend.learning.progress.service.SubjectProgressService;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -83,11 +82,12 @@ class DocumentUploadProgressIntegrationTest {
     // 10-1. 업로드한 과목마다 진도 1행, 현재 소주제는 비어 있음
     @Test
     void createsProgressWithMaterial() throws IOException {
-        RegistrationResult result = service.registerNewPdf(memberId, pdf());
+        long documentId = service.upload(memberId, UUID.randomUUID().toString(), pdf())
+                .body().get("documentId").asLong();
 
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM tbl_subject_progress WHERE material_id = ? AND current_subtopic_id IS NULL",
-                Integer.class, result.documentId()))
+                Integer.class, documentId))
                 .isEqualTo(1);
     }
 
@@ -98,7 +98,7 @@ class DocumentUploadProgressIntegrationTest {
                 .when(progressService).createProgress(anyLong());
         long sourcesBefore = sourceCount();
 
-        assertThatThrownBy(() -> service.registerNewPdf(memberId, pdf()))
+        assertThatThrownBy(() -> service.upload(memberId, UUID.randomUUID().toString(), pdf()))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         assertThat(jdbc.queryForObject(
