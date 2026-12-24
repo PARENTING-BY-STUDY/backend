@@ -48,17 +48,18 @@ public class CurriculumSaveService {
         }
 
         // 단원에 없는 개념 → 경고만 (009 검사를 빠져나온 경우)
+        // 개념 key에는 개념 이름이 들어 있어 로그에는 개수만 남긴다.
         List<String> missing = CurriculumPlanner.findMissingConcepts(plan, source);
         if (!missing.isEmpty()) {
-            log.warn("커리큘럼 개념 누락, 단원 미배정. sourceId={}, attemptId={}, conceptKeys={}",
-                    sourceId, attemptId, missing);
+            log.warn("커리큘럼 개념 누락, 단원 미배정. sourceId={}, attemptId={}, count={}",
+                    sourceId, attemptId, missing.size());
         }
 
         // 순서를 못 지킨 선행 관계 → 경고만
         List<Prerequisite> violations = CurriculumPlanner.findViolations(plan, source.prerequisites());
         if (!violations.isEmpty()) {
-            log.warn("커리큘럼 선행 관계 위반, 원문 순서로 유지. sourceId={}, attemptId={}, prerequisites={}",
-                    sourceId, attemptId, violations);
+            log.warn("커리큘럼 선행 관계 위반, 원문 순서로 유지. sourceId={}, attemptId={}, count={}",
+                    sourceId, attemptId, violations.size());
         }
 
         attemptService.complete(attemptId);
