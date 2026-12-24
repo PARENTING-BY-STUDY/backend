@@ -236,6 +236,8 @@ class CurriculumRunIntegrationTest {
         return new ConceptGraphResponse(String.valueOf(sourceId()), "1",
                 List.of(new ConceptGraphResponse.Concept("a", "세포"), new ConceptGraphResponse.Concept("b", "광합성")),
                 List.of(new ConceptGraphResponse.Prerequisite("a", "b")),
+                // 상하위·혼동 관계는 커리큘럼에 쓰지 않으므로 비워 둔다. (DOC-011)
+                List.of(), List.of(),
                 List.of(new ConceptGraphResponse.SourceUnit("u1", "1단원", false, List.of("a")),
                         new ConceptGraphResponse.SourceUnit("u2", "2단원", false, List.of("b"))),
                 List.of(new ConceptGraphResponse.UnitCandidate(reasonCode, List.of("u1", "u2"), List.of("a", "b"))));
