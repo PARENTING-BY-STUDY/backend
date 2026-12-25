@@ -18,11 +18,14 @@ import java.util.Optional;
 public class IndexingRunService {
 
     private static final String REQUEST_FAILED = "AI 서버 색인 요청에 실패했습니다.";
+    private static final String TIMED_OUT = "색인 처리 시간이 초과되었습니다.";
     private final IndexingAttemptService attemptService;
     private final DocumentIndexingClient indexingClient;
 
-    // 1. 대기 작업 전체 실행 (먼저 등록된 순)
+    // 1. 멈춘 작업 정리 후 대기 작업 전체 실행 (먼저 등록된 순)
     public void runPending() {
+        failStalled();
+
         for (long attemptId : attemptService.findRunnableIds()) {
             try {
                 run(attemptId);
@@ -53,6 +56,19 @@ public class IndexingRunService {
             log.error("색인 요청 중 예상하지 못한 오류. attemptId={}, cause={}",
                     attemptId, exception.getClass().getSimpleName());
             attemptService.fail(attemptId, ErrorCode.INTERNAL_SERVER_ERROR.name(), REQUEST_FAILED);
+        }
+    }
+
+    // 7. 멈춘 작업 정리: 실패 기록 → 재시도 등록 또는 최종 실패
+    private void failStalled() {
+        for (long attemptId : attemptService.findStalledIds()) {
+            log.warn("색인 처리 시간 초과. attemptId={}", attemptId);
+            try {
+                attemptService.fail(attemptId, ErrorCode.AI_SERVICE_UNAVAILABLE.name(), TIMED_OUT);
+            } catch (RuntimeException exception) {
+                log.error("색인 시간 초과 저장 실패. attemptId={}, cause={}",
+                        attemptId, exception.getClass().getSimpleName());
+            }
         }
     }
 }
