@@ -36,6 +36,8 @@ import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -243,6 +245,36 @@ class IndexingRunIntegrationTest {
         verifyNoInteractions(client);
     }
 
+    // 5분이 지난 처리 중 색인만 실패로 기록하고 재시도 등록
+    @Test
+    void failsOnlyStalledAttempt() {
+        Source other = saveSource();
+        long stalledId = processingAttempt(source, 310);
+        long runningId = processingAttempt(other, 290);
+
+        service.runPending();
+
+        assertThat(statuses()).containsExactly("FAILED", "PENDING");
+        assertThat(failureCode(stalledId)).isEqualTo("AI_SERVICE_UNAVAILABLE");
+        assertThat(status(runningId)).isEqualTo("PROCESSING");
+        verifyNoInteractions(client);
+    }
+
+    // 멈춘 작업 하나의 실패 기록이 안 돼도 다음 작업은 계속 정리
+    @Test
+    void continuesWhenStalledFailureIsNotSaved() {
+        Source other = saveSource();
+        long brokenId = processingAttempt(other, 310);
+        long nextId = processingAttempt(source, 310);
+        doThrow(new CannotAcquireLockException("잠금 실패")).when(attemptService)
+                .fail(eq(brokenId), anyString(), anyString());
+
+        service.runPending();
+
+        assertThat(status(brokenId)).isEqualTo("PROCESSING");
+        assertThat(status(nextId)).isEqualTo("FAILED");
+    }
+
     private Source saveSource() {
         String hash = UUID.randomUUID().toString().replace("-", "").repeat(2);
         return sources.save(new Source(hash, FileFormat.PDF, 100, 1, "test.pdf"));
@@ -251,6 +283,13 @@ class IndexingRunIntegrationTest {
     private long pendingAttempt(Source target, int attemptNo, int waitedSeconds) {
         return attempts.save(SourceProcessingAttempt.pending(target, SourceProcessingStage.INDEXING, attemptNo,
                 Instant.now().minus(waitedSeconds, ChronoUnit.SECONDS))).getSourceAttemptId();
+    }
+
+    private long processingAttempt(Source target, int waitedSeconds) {
+        long attemptId = pendingAttempt(target, 1, waitedSeconds);
+        jdbc.update("UPDATE tbl_source_processing_attempt SET status_code = 'PROCESSING' WHERE source_attempt_id = ?",
+                attemptId);
+        return attemptId;
     }
 
     private String status(long attemptId) {
