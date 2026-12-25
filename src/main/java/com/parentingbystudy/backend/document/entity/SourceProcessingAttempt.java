@@ -157,15 +157,19 @@ public class SourceProcessingAttempt {
 
     // 커리큘럼 저장 성공을 기록한다. 반영 시각은 applyResult가 남긴다. (DOC-API-013)
     public void complete(Instant finishedAt) {
-        requireProcessingCurriculum(finishedAt);
+        // 색인 완료는 AI 서버가 기록한다.
+        if (stageCode != SourceProcessingStage.CURRICULUM) {
+            throw new IllegalStateException("커리큘럼 작업만 완료 처리할 수 있습니다.");
+        }
+        requireProcessing(finishedAt);
 
         this.statusCode = SourceProcessingStatus.COMPLETED;
         this.finishedAt = finishedAt;
     }
 
-    // 커리큘럼 저장 실패를 기록한다. 실패 코드는 상태 조회와 재시도 판단에 사용한다.
+    // 커리큘럼 저장 실패와 색인 요청 실패를 기록한다. 실패 코드는 상태 조회와 재시도 판단에 사용한다.
     public void fail(Instant finishedAt, String failureCode, String failureReason) {
-        requireProcessingCurriculum(finishedAt);
+        requireProcessing(finishedAt);
 
         if (failureCode == null || failureCode.isBlank()) {
             throw new IllegalArgumentException("실패 코드는 필수입니다.");
@@ -181,11 +185,10 @@ public class SourceProcessingAttempt {
         this.failureReason = failureReason;
     }
 
-    // 다른 단계는 AI 서버가 결과를 기록하므로 Spring은 커리큘럼 시도만 종료한다.
-    private void requireProcessingCurriculum(Instant finishedAt) {
-        if (stageCode != SourceProcessingStage.CURRICULUM
-                || statusCode != SourceProcessingStatus.PROCESSING) {
-            throw new IllegalStateException("처리 중인 커리큘럼 시도만 종료할 수 있습니다.");
+    // 처리 중인 작업만 종료한다. 종료 시각은 시작 시각보다 빠를 수 없다.
+    private void requireProcessing(Instant finishedAt) {
+        if (statusCode != SourceProcessingStatus.PROCESSING) {
+            throw new IllegalStateException("처리 중인 작업만 종료할 수 있습니다.");
         }
 
         if (finishedAt == null || finishedAt.isBefore(startedAt)) {

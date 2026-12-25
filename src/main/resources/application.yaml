@@ -68,17 +68,27 @@ app:
     read-timeout: 60s
     # 개념 분석 결과 조회 응답 대기 시간
     concept-graph-read-timeout: 10s
+    # 색인 시작 요청 응답 대기 시간
+    indexing-read-timeout: 10s
 
   # 예약 작업 실행 여부 (테스트에서는 false)
   scheduling:
     enabled: true
 
-  curriculum:
-    # 대기 중인 작업을 확인하는 간격
+  # 색인 시작 요청
+  indexing:
+    # 대기 중인 색인 작업을 확인하는 간격
     check-interval: 5s
-    # 실패 후 1·2·3번째 재시도까지 기다리는 시간
+    # 색인 요청 실패 후 1·2·3번째 재시도까지 기다리는 시간
     retry-delays: 10s,30s,60s
-    # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
+
+  # 커리큘럼 구성
+  curriculum:
+    # 대기 중인 커리큘럼 작업을 확인하는 간격
+    check-interval: 5s
+    # 커리큘럼 구성 실패 후 1·2·3번째 재시도까지 기다리는 시간
+    retry-delays: 10s,30s,60s
+    # 이 시간이 지나도 커리큘럼 작업이 처리 중이면 멈춘 것으로 판단해 실패 처리
     stalled-timeout: 3m
 
   # 요청을 허용할 화면(React) 주소. 쉼표로 여러 개, 끝에 / 붙이지 않음
