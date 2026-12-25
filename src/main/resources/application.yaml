@@ -81,6 +81,8 @@ app:
     check-interval: 5s
     # 색인 요청 실패 후 1·2·3번째 재시도까지 기다리는 시간
     retry-delays: 10s,30s,60s
+    # 색인 작업을 멈춘 것으로 판단하는 시간 (초과 시 실패 처리)
+    stalled-timeout: 5m
 
   # 커리큘럼 구성
   curriculum:

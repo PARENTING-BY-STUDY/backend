@@ -27,16 +27,20 @@ public class IndexingAttemptService {
     private final Clock clock;
     // 실패 후 다시 요청하기까지 기다리는 시간 (1·2·3번째 재시도 순)
     private final List<Duration> retryDelays;
+    // 멈춘 작업으로 판단하는 시간
+    private final Duration stalledTimeout;
 
     public IndexingAttemptService(SourceProcessingAttemptRepository attempts,
                                   DocumentAiFallbackRepository fallback,
                                   DocumentAiFallbackService fallbackService, Clock clock,
-                                  @Value("${app.indexing.retry-delays}") List<Duration> retryDelays) {
+                                  @Value("${app.indexing.retry-delays}") List<Duration> retryDelays,
+                                  @Value("${app.indexing.stalled-timeout}") Duration stalledTimeout) {
         this.attempts = attempts;
         this.fallback = fallback;
         this.fallbackService = fallbackService;
         this.clock = clock;
         this.retryDelays = List.copyOf(retryDelays);
+        this.stalledTimeout = stalledTimeout;
     }
 
     // 지금 요청할 수 있는 색인 작업 ID 목록 (먼저 등록된 순)
@@ -95,12 +99,24 @@ public class IndexingAttemptService {
         }
     }
 
-        private SourceProcessingAttempt find(long attemptId) {
-            return attempts.findById(attemptId)
-                    .orElseThrow(() -> new IllegalStateException("색인 작업 없음: attemptId=" + attemptId));
-        }
+    // 7. 멈춘 색인 작업의 ID 목록 (먼저 등록된 순)
+    @Transactional(readOnly = true)
+    public List<Long> findStalledIds() {
+        // 8. 요청 시각을 따로 저장하지 않아 등록 시각(started_at)으로 판단한다.
+        Instant limit = clock.instant().minus(stalledTimeout);
+        return attempts.findByStageCodeAndStatusCodeOrderBySourceAttemptId(
+                        SourceProcessingStage.INDEXING, SourceProcessingStatus.PROCESSING).stream()
+                .filter(attempt -> attempt.getStartedAt().isBefore(limit))
+                .map(SourceProcessingAttempt::getSourceAttemptId)
+                .toList();
+    }
 
-        // 색인을 요청할 공통 자료와 원본 파일
-        public record IndexingTarget(long sourceId, String storageKey) {
-        }
+    private SourceProcessingAttempt find(long attemptId) {
+        return attempts.findById(attemptId)
+                .orElseThrow(() -> new IllegalStateException("색인 작업 없음: attemptId=" + attemptId));
+    }
+
+    // 색인을 요청할 공통 자료와 원본 파일
+    public record IndexingTarget(long sourceId, String storageKey) {
+    }
 }
