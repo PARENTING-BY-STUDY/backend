@@ -79,6 +79,8 @@ class EndingServiceIntegrationTest {
 
     @BeforeAll
     static void insertCatalog(@Autowired JdbcTemplate jdbc) {
+        // 기준 데이터 마이그레이션 추가 시에도 번호가 겹치지 않도록 비우고 넣는다.
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
         jdbc.update("""
                 INSERT INTO tbl_ending_catalog
                     (ending_id, ending_code, ending_name, grade_code, priority, access_code)
