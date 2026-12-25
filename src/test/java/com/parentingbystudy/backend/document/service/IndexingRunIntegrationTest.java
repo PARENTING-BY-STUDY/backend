@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -37,8 +38,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 // 색인 시작 요청·실패 기록·재시도 대기 통합 테스트 (DOC-API-012)
 @SpringBootTest(properties = "app.jwt.secret=indexing-run-integration-test-32bytes!!!")
@@ -89,6 +92,24 @@ class IndexingRunIntegrationTest {
 
         verify(client).requestIndexing(source.getSourceId(), attemptId, "test.pdf");
         assertThat(statuses()).containsExactly("PROCESSING");
+    }
+
+    // 색인 대기 작업만 등록된 순서대로 요청하고, 다른 단계의 작업은 그대로 유지
+    @Test
+    void requestsOnlyIndexingInOrder() {
+        Source other = saveSource();
+        long curriculumId = attempts.save(SourceProcessingAttempt.pending(
+                saveSource(), SourceProcessingStage.CURRICULUM, 1, Instant.now())).getSourceAttemptId();
+        long firstId = pendingAttempt(other, 1, 0);
+        long secondId = pendingAttempt(source, 1, 0);
+
+        service.runPending();
+
+        InOrder order = inOrder(client);
+        order.verify(client).requestIndexing(other.getSourceId(), firstId, "test.pdf");
+        order.verify(client).requestIndexing(source.getSourceId(), secondId, "test.pdf");
+        verifyNoMoreInteractions(client);
+        assertThat(status(curriculumId)).isEqualTo("PENDING");
     }
 
     // 요청 오류 → 저장할 실패 코드, 자동 재시도 여부
@@ -171,7 +192,8 @@ class IndexingRunIntegrationTest {
     // 응답 시간 초과 전에 AI 서버가 완료 저장 → 완료 유지
     @Test
     void keepsResultSavedByAiServer() {
-        long attemptId = pendingAttempt(source, 1, 0);
+        // DB 시계가 조금 늦어도 종료 시각이 시작 시각보다 앞서지 않도록 5초 전에 등록
+        long attemptId = pendingAttempt(source, 1, 5);
         doAnswer(invocation -> {
             jdbc.update("""
                     UPDATE tbl_source_processing_attempt SET status_code = 'COMPLETED', finished_at = now()
