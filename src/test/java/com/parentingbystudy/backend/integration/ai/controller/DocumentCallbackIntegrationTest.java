@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -82,6 +83,19 @@ class DocumentCallbackIntegrationTest {
                 .andExpect(jsonPath("$.received").value(true));
 
         assertThat(rows()).containsExactly("INDEXING 1 COMPLETED 반영", "CONCEPT_EXTRACTION 1 PENDING 미반영");
+    }
+
+    // 개념 추출·콘텐츠 생성 콜백도 접수하고 해당 단계의 결과를 반영
+    @ParameterizedTest
+    @EnumSource(value = SourceProcessingStage.class, names = {"CONCEPT_EXTRACTION", "CONTENT_GENERATION"})
+    void acceptsOtherStages(SourceProcessingStage stage) throws Exception {
+        long attemptId = finishedAttempt(stage, 1, "FAILED", "AI_SERVICE_UNAVAILABLE");
+
+        send(attemptId, stage.name(), "FAILED", "AI_SERVICE_UNAVAILABLE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.received").value(true));
+
+        assertThat(rows()).containsExactly(stage + " 1 FAILED 반영", stage + " 2 PENDING 미반영");
     }
 
     // 색인 실패 → 일시적인 오류만 재시도 등록
@@ -191,12 +205,15 @@ class DocumentCallbackIntegrationTest {
             "{}",
             "{\"callbackId\":1,\"documentId\":\"1\",\"stage\":\"INDEXING\",\"status\":\"COMPLETED\"}",
             "{\"callbackId\":\"1\",\"documentId\":\"1\",\"stage\":\"CURRICULUM\",\"status\":\"COMPLETED\"}",
-            "{\"callbackId\":\"1\",\"documentId\":\"1\",\"stage\":\"INDEXING\",\"status\":\"FAILED\"}"
+            "{\"callbackId\":\"1\",\"documentId\":\"1\",\"stage\":\"INDEXING\",\"status\":\"DONE\"}",
+            "{\"callbackId\":\"1\",\"documentId\":\"1\",\"stage\":\"INDEXING\",\"status\":\"FAILED\"}",
+            "{\"callbackId\":\"1\",\"documentId\":\"1\",\"stage\":\"INDEXING\",\"status\":\"COMPLETED\",\"failureCode\":\"X\"}"
     })
     void rejectsInvalidBody(String body) throws Exception {
         send(body, "test-service-token")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"));
+                .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fieldErrors[0]").exists());
     }
 
     // 서비스 토큰이 다르면 401, 상태 변경 없음
@@ -240,7 +257,11 @@ class DocumentCallbackIntegrationTest {
 
     // AI 서버가 결과를 저장한 색인 작업
     private long finishedAttempt(int attemptNo, String status, String failureCode) {
-        long attemptId = saveAttempt(attemptNo);
+        return finishedAttempt(SourceProcessingStage.INDEXING, attemptNo, status, failureCode);
+    }
+
+    private long finishedAttempt(SourceProcessingStage stage, int attemptNo, String status, String failureCode) {
+        long attemptId = saveAttempt(stage, attemptNo);
         jdbc.update("""
                 UPDATE tbl_source_processing_attempt
                 SET status_code = ?, failure_code = ?, failure_reason = ?, finished_at = started_at
@@ -249,9 +270,13 @@ class DocumentCallbackIntegrationTest {
         return attemptId;
     }
 
-    // 시계 차이로 시작 시각이 미래가 되지 않도록 5초 전으로 등록
     private long saveAttempt(int attemptNo) {
-        return attempts.save(SourceProcessingAttempt.pending(source, SourceProcessingStage.INDEXING, attemptNo,
+        return saveAttempt(SourceProcessingStage.INDEXING, attemptNo);
+    }
+
+    // 시계 차이로 시작 시각이 미래가 되지 않도록 5초 전으로 등록
+    private long saveAttempt(SourceProcessingStage stage, int attemptNo) {
+        return attempts.save(SourceProcessingAttempt.pending(source, stage, attemptNo,
                 Instant.now().minus(5, ChronoUnit.SECONDS))).getSourceAttemptId();
     }
 
