@@ -84,6 +84,11 @@ app:
     # 색인 작업을 멈춘 것으로 판단하는 시간 (초과 시 실패 처리)
     stalled-timeout: 5m
 
+  # 콜백 누락 결과 반영
+  document-result:
+    # 콜백을 받지 못한 결과를 확인하는 간격
+    check-interval: 10m
+
   # 커리큘럼 구성
   curriculum:
     # 대기 중인 커리큘럼 작업을 확인하는 간격
