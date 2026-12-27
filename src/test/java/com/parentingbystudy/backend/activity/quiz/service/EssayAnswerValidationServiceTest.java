@@ -182,6 +182,47 @@ class EssayAnswerValidationServiceTest {
         assertValidationError(QUESTION_ID, ErrorCode.ANSWER_ALREADY_SUBMITTED);
     }
 
+    // 채점 중에는 같은 키와 같은 답안으로 다시 요청해도 두 번째 채점을 막는다.
+    @Test
+    void rejectsDuplicateSubmissionWhileGrading() {
+        prepareGradingAnswer(REQUEST_ID, ANSWER);
+
+        assertValidationError(QUESTION_ID, ErrorCode.ANSWER_ALREADY_SUBMITTED);
+    }
+
+    // 같은 키로 채점 중인 답안을 바꾸면 멱등성 충돌로 처리한다.
+    @Test
+    void rejectsChangedAnswerWhileGrading() {
+        prepareGradingAnswer(REQUEST_ID, "최초에 제출한 다른 답안");
+
+        assertValidationError(QUESTION_ID, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    // 요청 키를 바꿔도 같은 문항의 채점을 새로 시작할 수 없다.
+    @Test
+    void rejectsDifferentKeyWhileGrading() {
+        prepareGradingAnswer(UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), ANSWER);
+
+        assertValidationError(QUESTION_ID, ErrorCode.ANSWER_ALREADY_SUBMITTED);
+    }
+
+    // 빈 문자열도 최초 제출 기록이므로 다른 답안으로 교체할 수 없다.
+    @Test
+    void rejectsReplacingEmptyAnswerWhileGrading() {
+        prepareGradingAnswer(REQUEST_ID, "");
+
+        assertValidationError(QUESTION_ID, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    // 최초 제출 키와 답안이 저장됐지만 아직 채점 결과가 확정되지 않은 상태를 재현한다.
+    private void prepareGradingAnswer(UUID requestId, String answer) {
+        when(slotQuestion.getAnswerState()).thenReturn(null);
+        when(slotQuestion.getWrittenAnswer()).thenReturn(answer);
+        when(slotQuestion.getGradingBasis()).thenReturn("""
+            {"submissionRequestId":"%s","gradingSnapshot":{}}
+            """.formatted(requestId));
+    }
+
     // DB 제약 조건에 맞춰 최초 제출 키와 출제 당시 채점 기준을 함께 준비한다.
     private void preparePendingAnswer(UUID requestId, String answer) {
         when(slotQuestion.getAnswerState()).thenReturn("RETRY_PENDING");

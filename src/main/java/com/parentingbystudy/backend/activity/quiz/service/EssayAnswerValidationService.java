@@ -101,29 +101,49 @@ public class EssayAnswerValidationService {
         return new ValidatedAnswer(slotQuestion, question);
     }
 
-    // 최초 제출은 허용하고, 판정이 끝난 문항의 중복 제출은 거절한다. (ACT-API-005)
+    // 출제 문항을 잠근 상태에서 최초 제출, 채점 중, 재시도 대기를 구분한다. (ACT-API-005)
     private void validateSubmission(SlotQuestion slotQuestion, UUID requestId, String answer) {
         String state = slotQuestion.getAnswerState();
-        if (state == null) {
+        String savedAnswer = slotQuestion.getWrittenAnswer();
+
+        // 빈 문자열도 제출된 답안이므로 null일 때만 최초 제출로 인정한다.
+        if (state == null && savedAnswer == null) {
             return;
         }
 
-        if (!"RETRY_PENDING".equals(state)) {
+        // 이미 판정이 끝난 문항에는 새 답안을 제출할 수 없다.
+        if (state != null && !"RETRY_PENDING".equals(state)) {
             throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
 
-        // AI 일시 장애 후에는 최초 제출에 사용한 키와 답안으로만 재시도한다.
-        String savedRequestId = objectMapper.readTree(slotQuestion.getGradingBasis())
+        // 최초 제출 정보가 불완전하면 중복 채점을 막기 위해 처리를 중단한다.
+        String gradingBasis = slotQuestion.getGradingBasis();
+        if (savedAnswer == null || gradingBasis == null || gradingBasis.isBlank()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        String savedRequestId = objectMapper.readTree(gradingBasis)
                 .path("submissionRequestId")
                 .asString("");
 
+        if (savedRequestId.isBlank()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        // 다른 요청 키로 같은 문항을 다시 제출할 수 없다.
         if (!requestId.toString().equals(savedRequestId)) {
             throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
 
-        // 같은 키로 답안을 바꾸면 기존 요청과 충돌한다.
-        if (!answer.equals(slotQuestion.getWrittenAnswer())) {
+        // 같은 요청 키로 최초 답안을 변경하면 멱등성 충돌로 처리한다.
+        if (!answer.equals(savedAnswer)) {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        }
+
+        // 답안은 저장됐지만 판정 상태가 없으면 채점 중이므로 추가 호출을 막는다.
+        // 503 이후 RETRY_PENDING 상태에서만 같은 키와 답안으로 재시도를 허용한다.
+        if (state == null) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
     }
 
