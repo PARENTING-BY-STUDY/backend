@@ -31,6 +31,7 @@ public class YearTransitionService {
     private final MonthPlanRepository monthPlanRepository;
     private final ActionSlotRepository actionSlotRepository;
     private final FestivalRepository festivalRepository;
+    private final SubtopicWaitingService subtopicWaitingService;
 
     /**
      * 1~5년차의 12월 종료 조건을 검증하고 다음 해 1월로 전환한다.
@@ -73,6 +74,7 @@ public class YearTransitionService {
         }
 
         daughterService.advanceToNextYear(gameId, expectedYear);
+        subtopicWaitingService.startMonth(memberId, gameId);
     }
 
     private void validateDecemberPlan(

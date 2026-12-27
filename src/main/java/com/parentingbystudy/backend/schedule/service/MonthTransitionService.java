@@ -34,6 +34,7 @@ public class MonthTransitionService {
     private final MonthPlanRepository monthPlanRepository;
     private final ActionSlotRepository actionSlotRepository;
     private final FestivalRepository festivalRepository;
+    private final SubtopicWaitingService subtopicWaitingService;
 
     /**
      * 일반 월의 행동칸 완료 조건을 검증하고 다음 달로 전환한다.
@@ -94,6 +95,7 @@ public class MonthTransitionService {
 
         daughterService.advanceToNextMonth(
                 gameId, expectedYear, expectedMonth);
+        subtopicWaitingService.startMonth(memberId, gameId);
     }
 
     /**
@@ -137,6 +139,7 @@ public class MonthTransitionService {
 
         daughterService.advanceToNextMonth(
                 gameId, expectedYear, FESTIVAL_MONTH);
+        subtopicWaitingService.startMonth(memberId, gameId);
     }
 
     /**
@@ -178,10 +181,6 @@ public class MonthTransitionService {
                 .orElseGet(() -> new MonthPlan(
                         gameId, (short) expectedYear, (short) expectedMonth));
 
-        monthPlan.waitForSubtopic();
-
-        if (monthPlan.getMonthPlanId() == null) {
-            monthPlanRepository.save(monthPlan);
-        }
+        subtopicWaitingService.waitForSubtopic(monthPlan);
     }
 }

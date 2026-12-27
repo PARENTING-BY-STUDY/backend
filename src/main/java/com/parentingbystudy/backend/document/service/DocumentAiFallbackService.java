@@ -8,6 +8,7 @@ import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptR
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,10 +41,16 @@ public class DocumentAiFallbackService {
     private final DocumentAiFallbackRepository fallback;
     private final Clock clock;
     private final int maxRetries;
+    private final ApplicationEventPublisher events;
+
+    public record DocumentReady(long sourceId) {
+    }
 
     public DocumentAiFallbackService(SourceProcessingAttemptRepository attempts,
                                      DocumentAiFallbackRepository fallback, Clock clock,
-                                     @Value("${app.ai.max-retries}") int maxRetries) {
+                                     @Value("${app.ai.max-retries}") int maxRetries,
+                                     ApplicationEventPublisher events) {
+        this.events = events;
         this.attempts = attempts;
         this.fallback = fallback;
         this.clock = clock;
@@ -105,6 +112,8 @@ public class DocumentAiFallbackService {
             fallback.enqueue(sourceId, attempt.getStageCode().name(), now);
         } else {
             if (index == STAGES.size() - 1) {
+                // 콜백과 안전망 배치 모두 최종 검증을 통과한 결과만 커밋 후 학습 재개에 사용한다. (SCH-API-002)
+                events.publishEvent(new DocumentReady(sourceId));
                 return Optional.of(SourceProcessingStatus.COMPLETED);
             }
             fallback.enqueue(sourceId, STAGES.get(index + 1).name(), now);

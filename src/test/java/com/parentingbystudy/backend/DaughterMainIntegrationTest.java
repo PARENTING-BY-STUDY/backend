@@ -167,6 +167,39 @@ class DaughterMainIntegrationTest {
     }
 
     @Test
+    void distinguishesPendingNextSubtopicFromMissingMaterials() throws Exception {
+        prepareWaitingAfterSixQuizzes();
+        jdbc.update("""
+                INSERT INTO tbl_subtopic(subtopic_id, source_id, subtopic_title, sort_no, note_prepared_at)
+                VALUES (4502, 4301, '두 번째 장', 2, NULL), (4503, 4301, '세 번째 장', 3, CURRENT_TIMESTAMP)
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingForSubtopic").value(true))
+                .andExpect(jsonPath("$.waitingForNextSubtopic").value(true))
+                .andExpect(jsonPath("$.resumeCandidates", hasSize(0)));
+
+        jdbc.update("UPDATE tbl_subtopic SET note_prepared_at = CURRENT_TIMESTAMP WHERE subtopic_id = 4502");
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(jsonPath("$.waitingForNextSubtopic").value(false));
+    }
+
+    private void prepareWaitingAfterSixQuizzes() {
+        jdbc.update("""
+                INSERT INTO tbl_month_plan(month_plan_id, daughter_id, game_year, game_month, plan_state)
+                VALUES (4703, ?, 1, 2, 'COMPLETED'), (4704, ?, 1, 3, 'COMPLETED'),
+                       (4705, ?, 1, 4, 'WAITING_FOR_SUBTOPIC')
+                """, GAME_ID, GAME_ID, GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_action_slot(month_plan_id, slot_no, activity_type, progress_id, subtopic_id, status_code)
+                SELECT 4703 + (n - 1) / 3, (n - 1) % 3 + 1, 'TIMED_OX', 4601, 4501, 'COMPLETED'
+                FROM generate_series(1, 6) AS slots(n)
+                """);
+        jdbc.update("UPDATE tbl_daughter SET current_game_month = 4 WHERE daughter_id = ?", GAME_ID);
+    }
+
+    @Test
     void returnsOnlyUnstudiedResumeCandidatesWhileWaitingAndProcessingIdsAreNull() throws Exception {
         jdbc.update("UPDATE tbl_daughter SET current_game_month = 2 WHERE daughter_id = ?", GAME_ID);
         jdbc.update("""
@@ -210,6 +243,33 @@ class DaughterMainIntegrationTest {
                 .andExpect(jsonPath("$.resumeCandidates[1].status").value("QUEUED"))
                 .andExpect(jsonPath("$.resumeCandidates[1].subtopicId").value(nullValue()))
                 .andExpect(jsonPath("$.resumeCandidates[1].subtopicTitle").value(nullValue()));
+    }
+
+    @Test
+    void keepsNewCandidateWhileStudiedMaterialIsProcessing() throws Exception {
+        prepareWaitingAfterSixQuizzes();
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt(source_id, stage_code, attempt_no, status_code)
+                VALUES (4301, 'CONTENT_GENERATION', 2, 'PENDING')
+                """);
+        jdbc.update("""
+                INSERT INTO tbl_source(source_id, content_hash, file_format, size_bytes)
+                VALUES (4302, repeat('b', 64), 'TXT', 10)
+                """);
+        jdbc.update("""
+                INSERT INTO tbl_member_material(material_id, member_id, source_id, material_name)
+                VALUES (4403, ?, 4302, '새 과목')
+                """, MEMBER_ID);
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt(source_id, stage_code, attempt_no, status_code)
+                VALUES (4302, 'INDEXING', 1, 'PENDING')
+                """);
+
+        main(MEMBER_ID, GAME_ID)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingForNextSubtopic").value(true))
+                .andExpect(jsonPath("$.resumeCandidates", hasSize(1)))
+                .andExpect(jsonPath("$.resumeCandidates[0].documentId").value("4403"));
     }
 
     @Test

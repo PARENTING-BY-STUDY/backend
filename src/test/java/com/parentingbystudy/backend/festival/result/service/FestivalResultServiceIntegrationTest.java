@@ -88,6 +88,14 @@ class FestivalResultServiceIntegrationTest {
         entityManager.clear();
 
         // 딸 지식 스탯(+3)과 회원 금화(+600G) 실제 반영 확인
+        assertThat(queryDaughterStat(daughterId, "current_game_month")).isEqualTo(11);
+        assertThat(jdbcClient.sql("""
+                SELECT plan_state FROM tbl_month_plan
+                WHERE daughter_id = :daughterId AND game_year = 1 AND game_month = 11
+                """)
+                .param("daughterId", daughterId)
+                .query(String.class).single()).isEqualTo("WAITING_FOR_SUBTOPIC");
+
         assertThat(queryDaughterStat(daughterId, "knowledge")).isEqualTo(13);
         assertThat(queryMemberGold(memberId)).isEqualTo(1600);
 
@@ -158,6 +166,9 @@ class FestivalResultServiceIntegrationTest {
 
         assertThat(first).isEqualTo(new FestivalResultResponse("SEMI_FINAL_OUT", "B", "AGILITY", 1, 300, 11));
         assertThat(second).isEqualTo(first);
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(queryDaughterStat(daughterId, "current_game_month")).isEqualTo(11);
         assertThat(queryDaughterStat(daughterId, "agility")).isEqualTo(51);
         assertThat(queryMemberGold(memberId)).isEqualTo(500);
     }
