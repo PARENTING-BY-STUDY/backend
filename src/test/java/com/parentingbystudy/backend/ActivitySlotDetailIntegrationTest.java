@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -179,13 +180,7 @@ class ActivitySlotDetailIntegrationTest {
         prepareExpiredTimedOxQuestion();
         String token = sessions.issue(MEMBER_ID);
         String key = UUID.randomUUID().toString();
-        CyclicBarrier beforeDaughterLock = new CyclicBarrier(2);
-
-        // GET과 POST가 같은 딸의 DB 잠금을 요청하기 직전에 만난다. (ACT-API-003, ACT-API-011)
-        doAnswer(invocation -> {
-            beforeDaughterLock.await(10, TimeUnit.SECONDS);
-            return invocation.callRealMethod();
-        }).when(daughterService).getDaughterForUpdate(MEMBER_ID, GAME_ID);
+        synchronizeFirstTwoLockRequests();
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             var getResult = executor.submit(() ->
@@ -225,6 +220,77 @@ class ActivitySlotDetailIntegrationTest {
         }
 
         assertTimeoutWasAppliedOnce();
+    }
+
+    // 마지막 문항의 조회와 제출이 경합해도 2문항 정답 보상은 한 번만 지급한다. (ACT-API-008)
+    @Test
+    void creditsGoldOnceWhenGetAndPostCompeteOnExpiredLastQuestion() throws Exception {
+        prepareTimedOxAttempt();
+        jdbc.update("""
+                UPDATE tbl_slot_question
+                SET answer_state = 'SUBMITTED', truth_value = (question_no = 2),
+                    is_correct = TRUE, stress_delta = -5, opened_at = ?, answered_at = ?
+                WHERE slot_id = ? AND question_no IN (1, 2)
+                """, NOW.minusSeconds(15).atOffset(ZoneOffset.UTC),
+                NOW.minusSeconds(10).atOffset(ZoneOffset.UTC), SLOT_ID);
+        jdbc.update("UPDATE tbl_slot_question SET opened_at = ? WHERE slot_question_id = 4953",
+                NOW.minusSeconds(9).atOffset(ZoneOffset.UTC));
+        jdbc.update("UPDATE tbl_daughter SET stress = 40 WHERE daughter_id = ?", GAME_ID);
+        int before = jdbc.queryForObject(
+                "SELECT gold_balance FROM tbl_member WHERE member_id = ?", Integer.class, MEMBER_ID);
+        String token = sessions.issue(MEMBER_ID);
+        synchronizeFirstTwoLockRequests();
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var detail = executor.submit(() ->
+                    mvc.perform(get("/v1/games/{gameId}/activity-slots/{slotId}", GAME_ID, SLOT_ID)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.status").value("COMPLETED"))
+                            .andExpect(jsonPath("$.answeredCount").value(3))
+                            .andReturn());
+            var submission = executor.submit(() ->
+                    mvc.perform(post("/v1/games/{gameId}/quiz-attempts/{attemptId}"
+                                    + "/questions/{questionId}/answers", GAME_ID, SLOT_ID, 4953L)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"answer\":false}"))
+                            .andReturn());
+
+            detail.get(20, TimeUnit.SECONDS);
+            var response = submission.get(20, TimeUnit.SECONDS);
+            int statusCode = response.getResponse().getStatus();
+            assertThat(statusCode).isIn(200, 409);
+            if (statusCode == 200) {
+                jsonPath("$.correct").value(false).match(response);
+                jsonPath("$.completed").value(true).match(response);
+            } else {
+                jsonPath("$.businessCode").value("ANSWER_ALREADY_SUBMITTED").match(response);
+            }
+        }
+
+        assertThat(jdbc.queryForObject("""
+                SELECT answer_state FROM tbl_slot_question WHERE slot_question_id = 4953
+                """, String.class)).isEqualTo("TIMED_OUT");
+        assertThat(jdbc.queryForObject(
+                "SELECT gold_earned FROM tbl_action_result WHERE slot_id = ?",
+                Integer.class, SLOT_ID)).isEqualTo(67);
+        assertThat(jdbc.queryForObject(
+                "SELECT gold_balance FROM tbl_member WHERE member_id = ?",
+                Integer.class, MEMBER_ID)).isEqualTo(before + 67);
+    }
+
+    // 두 요청의 첫 잠금만 동기화한다. 종료 처리에서 같은 잠금을 다시 얻을 때는 대기하지 않는다.
+    private void synchronizeFirstTwoLockRequests() {
+        CyclicBarrier beforeDaughterLock = new CyclicBarrier(2);
+        AtomicInteger requests = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (requests.incrementAndGet() <= 2) {
+                beforeDaughterLock.await(10, TimeUnit.SECONDS);
+            }
+            return invocation.callRealMethod();
+        }).when(daughterService).getDaughterForUpdate(MEMBER_ID, GAME_ID);
     }
 
     private void prepareExpiredTimedOxQuestion() {

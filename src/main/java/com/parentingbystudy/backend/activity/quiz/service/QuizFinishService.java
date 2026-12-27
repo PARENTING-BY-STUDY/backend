@@ -35,6 +35,7 @@ import static com.parentingbystudy.backend.activity.quiz.service.QuizQuestionSel
 @Transactional(propagation = Propagation.MANDATORY)
 public class QuizFinishService {
 
+    private static final int FULL_SCORE_GOLD = 100;
     private static final int FINAL_YEAR = 6;
     private static final int FINAL_MONTH = 12;
     private static final int MONTH_SLOT_COUNT = 3;
@@ -114,6 +115,8 @@ public class QuizFinishService {
                 .filter(question -> Boolean.TRUE.equals(question.correct()))
                 .count();
 
+        int goldEarned = calculateGold(gameId, slot, correctCount, questions.size());
+
         int stressDelta = questions.stream()
                 .mapToInt(FinalQuestion::stressDelta)
                 .sum();
@@ -154,10 +157,16 @@ public class QuizFinishService {
                 sensitivityDelta,
                 (short) stressDelta,
                 bonusAwarded,
+                goldEarned,
                 appliedAt);
 
         slot.completeQuiz();
         ActionResult savedResult = actionResultRepository.saveAndFlush(result);
+
+        // 잠근 행동칸의 최초 결과와 회원 잔액을 함께 확정한다. (ACT-API-008)
+        if (goldEarned > 0 && quizFinishRepository.creditGold(memberId, goldEarned) != 1) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
 
         // 마지막 달에는 완료한 칸의 성장과 결과를 먼저 확정한다. (ACT-API-007, END-API-001)
         if (daughter.year() == FINAL_YEAR && daughter.month() == FINAL_MONTH) {
@@ -192,6 +201,23 @@ public class QuizFinishService {
         if (outcome != Outcome.RUNAWAY) {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    // 정답 비례 금액을 먼저 반올림한 후 우울 감액에 다시 반올림을 적용한다. (ACT-API-008)
+    private int calculateGold(long gameId, ActionSlot slot, int correctCount, int questionCount) {
+        if (correctCount == 0) {
+            return 0;
+        }
+
+        Long emotionId = slot.getStartEmotionId();
+        if (emotionId == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        int gold = (int) Math.round((double) FULL_SCORE_GOLD * correctCount / questionCount);
+        return quizFinishRepository.wasDepressed(gameId, emotionId)
+                ? (int) Math.round(gold / 2.0)
+                : gold;
     }
 
     private void validateQuestions(
