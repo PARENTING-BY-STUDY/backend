@@ -1,6 +1,8 @@
 package com.parentingbystudy.backend.activity.quiz.controller;
 
+import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.activity.quiz.dto.request.MultipleChoiceAnswerRequest;
+import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerCompletionService;
 import com.parentingbystudy.backend.activity.quiz.service.MultipleChoiceAnswerService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -38,6 +40,7 @@ public class QuizAnswerController {
     private final Validator validator;
     private final TimedOxAnswerService timedOxAnswerService;
     private final Clock clock;
+    private final EssayAnswerCompletionService essayAnswerCompletionService;
 
     // 같은 답안 제출 경로에서 문항 유형별 입력을 검증한다. (ACT-API-003, ACT-API-004)
     @PostMapping("/{questionId}/answers")
@@ -64,13 +67,18 @@ public class QuizAnswerController {
         Instant receivedAt = clock.instant();
         long memberId = member.memberId();
 
-        // 소유한 행동칸은 저장된 유형으로 분기한다. (ACT-API-003, ACT-API-004)
-        boolean timedOx = timedOxAnswerService.findAnswerActivityType(memberId, gameId, attemptId)
-                .map(type -> type == ActivityType.TIMED_OX)
-                .orElseGet(() -> body.has("answer") && !body.has("choiceId"));
+        // O/X와 주관식은 answer를 공유하므로 저장된 유형을 우선한다. (ACT-API-005)
+        ActivityType type = timedOxAnswerService.findAnswerActivityType(memberId, gameId, attemptId)
+                .orElseGet(() -> body.has("answer") && !body.has("choiceId")
+                        ? ActivityType.TIMED_OX : ActivityType.MULTIPLE_CHOICE);
 
         IdempotencyResult<JsonNode> result;
-        if (timedOx) {
+        if (type == ActivityType.WRITTEN_ANSWER) {
+            EssayAnswerRequest request = EssayAnswerRequest.fromJson(body.get("answer"));
+            validateAnswer(request);
+            result = essayAnswerCompletionService.submitAnswer(
+                    memberId, gameId, attemptId, questionId, key, request);
+        } else if (type == ActivityType.TIMED_OX) {
             TimedOxAnswerRequest request = TimedOxAnswerRequest.fromJson(body.get("answer"));
             validateAnswer(request);
             result = timedOxAnswerService.submitAnswer(

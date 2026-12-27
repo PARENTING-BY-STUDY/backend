@@ -33,8 +33,7 @@ public class EssayAnswerService {
             String key, EssayAnswerRequest request) {
 
         UUID requestId = IdempotencyKey.parse(key, true);
-        String operation = "POST /v1/games/%d/quiz-attempts/%d/questions/%d/answers"
-                .formatted(gameId, attemptId, questionId);
+        String operation = operation(gameId, attemptId, questionId);
 
         // 완료된 키라도 답안이 달라지면 공통 멱등성 서비스가 409로 거절한다.
         if (idempotencyService.hasCompletedRequest(memberId, requestId, operation)) {
@@ -119,6 +118,12 @@ public class EssayAnswerService {
             // 일시 장애 등은 호출한 쪽에서 답안을 보존하고 재개할 수 있도록 전달한다.
             throw exception;
         }
+    }
+
+    // 완료 응답 조회와 저장에 동일한 요청 경로를 사용한다. (ACT-API-005)
+    static String operation(long gameId, long attemptId, long questionId) {
+        return "POST /v1/games/%d/quiz-attempts/%d/questions/%d/answers"
+                .formatted(gameId, attemptId, questionId);
     }
 
     // 저장된 최종 응답과 이번에 새로 채점한 결과를 구분한다.
