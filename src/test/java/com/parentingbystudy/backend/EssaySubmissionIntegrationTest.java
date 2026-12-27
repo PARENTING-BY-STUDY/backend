@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -131,6 +132,28 @@ class EssaySubmissionIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("AI_SERVICE_UNAVAILABLE"));
         assertThat(state()).isEqualTo("RETRY_PENDING");
         assertThat(resultCount()).isZero();
+
+        // 재접속 시 최초 제출 정보만 복원하고 조회 자체로 채점이나 보상을 수행하지 않는다. (ACT-API-011)
+        var detail = mvc.perform(get("/v1/games/{gameId}/activity-slots/{slotId}", GAME, SLOT)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gradingStatus").value("RETRY_REQUIRED"))
+                .andExpect(jsonPath("$.answeredCount").value(0))
+                .andExpect(jsonPath("$.question.questionId").value(Long.toString(QUESTION)))
+                .andExpect(jsonPath("$.retryContext.answer").value(ANSWER))
+                .andExpect(jsonPath("$.retryContext.idempotencyKey").value(key.toString()))
+                .andReturn().getResponse();
+        assertThat(detail.getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+        var restored = mapper.readTree(detail.getContentAsByteArray());
+        assertThat(restored.findValue("gradingSnapshot")).isNull();
+        assertThat(restored.findValue("modelAnswer")).isNull();
+        assertThat(restored.findValue("gradingCriteria")).isNull();
+        assertThat(resultCount()).isZero();
+        verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+
+        var retry = restored.path("retryContext");
+        key = UUID.fromString(retry.path("idempotencyKey").asString());
+        body = mapper.createObjectNode().put("answer", retry.path("answer").asString()).toString();
 
         // 503은 성공 응답으로 저장되지 않아 같은 키와 본문으로 재시도할 수 있다.
         var success = mvc.perform(essayRequest(token, key, body))
