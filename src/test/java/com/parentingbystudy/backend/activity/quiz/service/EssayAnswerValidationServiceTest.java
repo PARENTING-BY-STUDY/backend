@@ -23,17 +23,16 @@ import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class EssayAnswerValidationServiceTest {
 
@@ -45,6 +44,8 @@ class EssayAnswerValidationServiceTest {
     private static final long ORIGINAL_ID = 6L;
     private static final long PROGRESS_ID = 7L;
     private static final long DOCUMENT_ID = 8L;
+    private static final UUID REQUEST_ID = UUID.fromString("12345678-1234-4234-8234-123456789abc");
+    private static final String ANSWER = "제출 답안";
 
     private final DaughterService daughterService = mock(DaughterService.class);
     private final MonthPlanRepository monthPlanRepository = mock(MonthPlanRepository.class);
@@ -59,7 +60,7 @@ class EssayAnswerValidationServiceTest {
     private final EssayAnswerValidationService service = new EssayAnswerValidationService(
             daughterService, monthPlanRepository, actionSlotRepository, slotQuestionRepository,
             questionRepository, quizSubjectRepository, resourceAccessService,
-            documentProcessingStatusService
+            documentProcessingStatusService, new ObjectMapper()
     );
 
     private final MonthPlan monthPlan = mock(MonthPlan.class);
@@ -110,7 +111,7 @@ class EssayAnswerValidationServiceTest {
     // 정상 제출이면 실제 출제 문항과 채점에 사용할 원본 문항을 함께 반환한다.
     @Test
     void returnsIssuedAndOriginalQuestion() {
-        var result = service.validate(MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID);
+        var result = service.validate(MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, ANSWER);
 
         assertThat(result.slotQuestion()).isSameAs(slotQuestion);
         assertThat(result.question()).isSameAs(question);
@@ -149,8 +150,44 @@ class EssayAnswerValidationServiceTest {
     }
 
     private void assertValidationError(long questionId, ErrorCode expected) {
-        assertThatThrownBy(() -> service.validate(MEMBER_ID, GAME_ID, ATTEMPT_ID, questionId))
+        assertThatThrownBy(() ->
+                service.validate(MEMBER_ID, GAME_ID, ATTEMPT_ID, questionId, REQUEST_ID, ANSWER))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getErrorCode()).isEqualTo(expected));
+    }
+
+    // 503 이후 최초 요청 키와 답안이 모두 같으면 다시 채점할 수 있다.
+    @Test
+    void allowsRetryWithSameKeyAndAnswer() {
+        preparePendingAnswer(REQUEST_ID, ANSWER);
+
+        var result = service.validate(MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, ANSWER);
+
+        assertThat(result.slotQuestion()).isSameAs(slotQuestion);
+    }
+
+    // 같은 요청 키로 최초 답안을 변경할 수 없다.
+    @Test
+    void rejectsChangedAnswerWithSameKey() {
+        preparePendingAnswer(REQUEST_ID, "최초에 제출한 다른 답안");
+
+        assertValidationError(QUESTION_ID, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    // 다른 요청 키로 재시도 대기 중인 문항을 새로 제출할 수 없다.
+    @Test
+    void rejectsRetryWithDifferentKey() {
+        preparePendingAnswer(UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), ANSWER);
+
+        assertValidationError(QUESTION_ID, ErrorCode.ANSWER_ALREADY_SUBMITTED);
+    }
+
+    // DB 제약 조건에 맞춰 최초 제출 키와 출제 당시 채점 기준을 함께 준비한다.
+    private void preparePendingAnswer(UUID requestId, String answer) {
+        when(slotQuestion.getAnswerState()).thenReturn("RETRY_PENDING");
+        when(slotQuestion.getWrittenAnswer()).thenReturn(answer);
+        when(slotQuestion.getGradingBasis()).thenReturn("""
+            {"submissionRequestId":"%s","gradingSnapshot":{}}
+            """.formatted(requestId));
     }
 }

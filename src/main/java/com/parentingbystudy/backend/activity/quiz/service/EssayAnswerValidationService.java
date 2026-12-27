@@ -24,6 +24,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -39,12 +42,14 @@ public class EssayAnswerValidationService {
     private final QuizSubjectRepository quizSubjectRepository;
     private final ResourceAccessService resourceAccessService;
     private final DocumentProcessingStatusService documentProcessingStatusService;
+    private final ObjectMapper objectMapper;
 
     // 답안 제출과 채점 결과 반영 시 각각 호출해 최신 상태를 확인한다. (ACT-API-005)
     // 호출한 쪽에서 트랜잭션을 시작하고 AI 요청 전에 잠금을 해제해야 한다.
     @Transactional(propagation = Propagation.MANDATORY)
     public ValidatedAnswer validate(
-            long memberId, long gameId, long attemptId, long questionId) {
+            long memberId, long gameId, long attemptId, long questionId,
+            UUID requestId, String answer) {
 
         // 4지선다와 O/X에 맞춰 딸, 월간 일정, 행동칸, 출제 문항 순서로 잠근다.
         DaughterState daughter = daughterService.getDaughterForUpdate(memberId, gameId);
@@ -70,11 +75,7 @@ public class EssayAnswerValidationService {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
 
-        // 동일 요청 키의 재시도는 호출한 쪽에서 기존 응답을 먼저 반환한다.
-        if (slotQuestion.getAnswerState() != null) {
-            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
-        }
-
+        validateSubmission(slotQuestion, requestId, answer);
         validateSlot(daughter, monthPlan, slot);
 
         // 주관식은 행동칸당 한 문항이며 공개된 문항에만 답할 수 있다. (ACT-API-002)
@@ -98,6 +99,32 @@ public class EssayAnswerValidationService {
         }
 
         return new ValidatedAnswer(slotQuestion, question);
+    }
+
+    // 최초 제출은 허용하고, 판정이 끝난 문항의 중복 제출은 거절한다. (ACT-API-005)
+    private void validateSubmission(SlotQuestion slotQuestion, UUID requestId, String answer) {
+        String state = slotQuestion.getAnswerState();
+        if (state == null) {
+            return;
+        }
+
+        if (!"RETRY_PENDING".equals(state)) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
+        }
+
+        // AI 일시 장애 후에는 최초 제출에 사용한 키와 답안으로만 재시도한다.
+        String savedRequestId = objectMapper.readTree(slotQuestion.getGradingBasis())
+                .path("submissionRequestId")
+                .asString("");
+
+        if (!requestId.toString().equals(savedRequestId)) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
+        }
+
+        // 같은 키로 답안을 바꾸면 기존 요청과 충돌한다.
+        if (!answer.equals(slotQuestion.getWrittenAnswer())) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        }
     }
 
     // 현재 육성 중인 딸의 이번 달 주관식 행동칸만 허용한다.
