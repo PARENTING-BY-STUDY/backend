@@ -2,9 +2,12 @@ package com.parentingbystudy.backend.activity.quiz.entity;
 
 import jakarta.persistence.*;
 import lombok.Getter;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 @Getter
 @Entity
@@ -79,6 +82,84 @@ public class SlotQuestion {
     public void open(Instant openedAt) {
         if (this.openedAt == null) {
             this.openedAt = openedAt;
+        }
+    }
+
+    // 최초 제출 키와 답안 원문을 보존하고 출제 당시 채점 기준은 유지한다. (ACT-API-005)
+    public void recordFirstEssaySubmission(UUID requestId, String answer, ObjectMapper objectMapper) {
+        Objects.requireNonNull(requestId, "requestId");
+        Objects.requireNonNull(answer, "answer");
+
+        // 공개된 미응답 문항에만 최초 답안을 기록한다.
+        // 빈 문자열도 제출된 답안이므로 null 여부로 제출 이력을 구분한다.
+        if (openedAt == null || answerState != null || writtenAnswer != null) {
+            throw new IllegalStateException("최초 제출이 가능한 문항이 아닙니다.");
+        }
+
+        // 출제 당시 저장한 채점 기준이 없으면 요청 키만 따로 저장하지 않는다.
+        if (gradingBasis == null || gradingBasis.isBlank()
+                || !(objectMapper.readTree(gradingBasis) instanceof ObjectNode metadata)
+                || !metadata.path("gradingSnapshot").isObject()) {
+            throw new IllegalStateException("출제 당시 채점 기준을 확인할 수 없습니다.");
+        }
+
+        // 기존 요청 키를 덮어쓰면 재시도 시 최초 제출을 확인할 수 없다.
+        if (metadata.has("submissionRequestId")) {
+            throw new IllegalStateException("이미 최초 제출 키가 저장된 문항입니다.");
+        }
+
+        metadata.put("submissionRequestId", requestId.toString());
+        this.gradingBasis = objectMapper.writeValueAsString(metadata);
+        this.writtenAnswer = answer;
+    }
+
+    // 최초 키와 답안을 검증한 뒤 재시도 대기 상태를 해제한다. (ACT-API-005)
+    // 저장된 답안이 있고 판정 상태가 null이면 제출 검증 서비스가 채점 중으로 판단한다.
+    public void startEssayGradingRetry() {
+        if (!"RETRY_PENDING".equals(answerState) || writtenAnswer == null) {
+            throw new IllegalStateException("재채점을 시작할 수 없는 문항입니다.");
+        }
+
+        // 최초 답안과 요청 키, 출제 당시 채점 기준은 재시도에도 유지한다.
+        this.answerState = null;
+    }
+
+    // 최종 보상 저장 전에 AI 판정을 보존해 결과 저장 실패 시 재호출을 줄인다. (ACT-API-005)
+    // JSON에는 최초 요청 키와 출제 당시 채점 기준을 그대로 유지한다.
+    public void preserveEssayGrade(String updatedBasis) {
+        requireEssayGradingInProgress();
+        this.gradingBasis = Objects.requireNonNull(updatedBasis, "updatedBasis");
+    }
+
+    // AI 장애 시 최초 답안과 제출 키, 출제 당시 채점 기준을 유지한다. (ACT-API-005)
+    public void markEssayRetryPending() {
+        requireEssayGradingInProgress();
+        this.answerState = "RETRY_PENDING";
+    }
+
+    // 판정 불가는 정오를 미확정으로 두고 실제 스트레스 변화량을 0으로 기록한다.
+    public void finishEssayGrading(
+            Boolean correct, short stressDelta, String gradingBasis, Instant answeredAt) {
+        requireEssayGradingInProgress();
+
+        if (correct == null && stressDelta != 0) {
+            throw new IllegalArgumentException("판정 불가 문항에는 스트레스를 반영할 수 없습니다.");
+        }
+
+        Objects.requireNonNull(gradingBasis, "gradingBasis");
+        Objects.requireNonNull(answeredAt, "answeredAt");
+
+        this.correct = correct;
+        this.stressDelta = stressDelta;
+        this.gradingBasis = gradingBasis;
+        this.answeredAt = answeredAt;
+        this.answerState = correct == null ? "UNGRADABLE" : "SUBMITTED";
+    }
+
+    // 빈 문자열도 제출된 답안이므로 null 여부로 최초 제출 기록을 확인한다.
+    private void requireEssayGradingInProgress() {
+        if (openedAt == null || writtenAnswer == null || answerState != null || answeredAt != null) {
+            throw new IllegalStateException("채점 중인 주관식 문항만 처리할 수 있습니다.");
         }
     }
 
