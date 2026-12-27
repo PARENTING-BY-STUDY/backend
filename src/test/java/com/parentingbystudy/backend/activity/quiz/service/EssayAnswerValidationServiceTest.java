@@ -227,6 +227,19 @@ class EssayAnswerValidationServiceTest {
         assertThat(result.question()).isSameAs(slotQuestion);
     }
 
+    // 다른 키로 같은 답안을 보내도 최초 요청의 채점 결과를 가져올 수 없다.
+    @Test
+    void rejectsGradingResultForDifferentRequestKey() {
+        prepareGradingAnswer(REQUEST_ID, ANSWER);
+        UUID otherKey = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+
+        assertThatThrownBy(() -> service.lockGradingQuestion(
+                MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, otherKey, ANSWER))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.ANSWER_ALREADY_SUBMITTED));
+    }
+
     // 다른 답안의 채점 결과가 현재 문항을 덮어쓰는 것을 막는다.
     @Test
     void rejectsGradingResultForChangedAnswer() {

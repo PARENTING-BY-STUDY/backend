@@ -124,6 +124,13 @@ public class SlotQuestion {
         this.answerState = null;
     }
 
+    // 최종 보상 저장 전에 AI 판정을 보존해 결과 저장 실패 시 재호출을 줄인다. (ACT-API-005)
+    // JSON에는 최초 요청 키와 출제 당시 채점 기준을 그대로 유지한다.
+    public void preserveEssayGrade(String updatedBasis) {
+        requireEssayGradingInProgress();
+        this.gradingBasis = Objects.requireNonNull(updatedBasis, "updatedBasis");
+    }
+
     // AI 장애 시 최초 답안과 제출 키, 출제 당시 채점 기준을 유지한다. (ACT-API-005)
     public void markEssayRetryPending() {
         requireEssayGradingInProgress();

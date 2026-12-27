@@ -3,6 +3,7 @@ package com.parentingbystudy.backend.activity.quiz.service;
 import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.activity.quiz.entity.Question;
 import com.parentingbystudy.backend.activity.quiz.entity.SlotQuestion;
+import com.parentingbystudy.backend.activity.quiz.repository.EssaySubmissionRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
@@ -18,11 +19,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class EssayAnswerPreparationServiceTest {
 
@@ -34,8 +31,12 @@ class EssayAnswerPreparationServiceTest {
             mock(EssayAnswerValidationService.class);
     private final IdempotencyRepository idempotencyRepository = mock(IdempotencyRepository.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final EssaySubmissionRepository submissionRepository =
+            mock(EssaySubmissionRepository.class);
+
     private final EssayAnswerPreparationService service = new EssayAnswerPreparationService(
-            validationService, new EssayGradingService(), idempotencyRepository, objectMapper);
+            validationService, new EssayGradingService(), idempotencyRepository,
+            objectMapper, submissionRepository);;
 
     private final SlotQuestion slotQuestion = mock(SlotQuestion.class);
     private final Question question = mock(Question.class);
@@ -114,6 +115,28 @@ class EssayAnswerPreparationServiceTest {
                 """);
 
         assertPreparationError(ErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
+    // 같은 회원의 다른 문항에 최초 제출 키가 기록돼 있으면 AI 요청을 준비하지 않는다.
+    @Test
+    void rejectsKeyBoundToAnotherQuestion() {
+        when(submissionRepository.existsOnAnotherQuestion(1L, REQUEST_ID, 3L, 101L))
+                .thenReturn(true);
+
+        assertPreparationError(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+
+        verifyNoInteractions(validationService, slotQuestion);
+    }
+
+    // 접수 직전에 완료된 다른 요청의 키를 새 제출에 재사용할 수 없다.
+    @Test
+    void rejectsKeyCompletedBeforePreparation() {
+        when(idempotencyRepository.find(1L, REQUEST_ID))
+                .thenReturn(java.util.Optional.of("{}"));
+
+        assertPreparationError(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+
+        verifyNoInteractions(validationService, slotQuestion);
     }
 
     private EssayAnswerPreparationService.PreparedAnswer prepare(String answer) {

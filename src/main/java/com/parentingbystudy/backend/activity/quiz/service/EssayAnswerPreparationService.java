@@ -2,6 +2,7 @@ package com.parentingbystudy.backend.activity.quiz.service;
 
 import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.activity.quiz.entity.SlotQuestion;
+import com.parentingbystudy.backend.activity.quiz.repository.EssaySubmissionRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +26,7 @@ public class EssayAnswerPreparationService {
     private final EssayGradingService gradingService;
     private final IdempotencyRepository idempotencyRepository;
     private final ObjectMapper objectMapper;
+    private final EssaySubmissionRepository submissionRepository;
 
     // 문항 잠금 안에서 제출을 접수하고, AI 호출에 필요한 값만 반환한다. (ACT-API-005)
     // 호출하는 서비스는 트랜잭션 없이 이 메서드를 호출해야 한다.
@@ -37,6 +40,14 @@ public class EssayAnswerPreparationService {
 
         // 같은 회원의 동일 요청 키가 다른 트랜잭션에서 처리 중이면 즉시 거절한다.
         if (!idempotencyRepository.tryLock(memberId, requestId)) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        }
+
+        // 완료 응답 확인과 접수 사이에 다른 요청이 같은 키를 확정했는지 다시 검사한다.
+        // 접수 중인 다른 주관식 문항에 사용된 키도 AI 호출 전에 거절한다.
+        if (idempotencyRepository.find(memberId, requestId).isPresent()
+                || submissionRepository.existsOnAnotherQuestion(
+                memberId, requestId, attemptId, questionId)) {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
 
@@ -96,6 +107,32 @@ public class EssayAnswerPreparationService {
                 memberId, gameId, attemptId, questionId, requestId, answer);
 
         target.question().markEssayRetryPending();
+    }
+
+    // AI 응답을 받은 후 최종 결과 확정 전에 판정만 별도 트랜잭션에 보존한다.
+    // 원래 요청 키와 답안이 같은 채점 중 문항에만 기록한다. (ACT-API-005)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void preserveGrade(
+            long memberId, long gameId, long attemptId, long questionId,
+            UUID requestId, String answer, EssayAnswerService.Grade grade) {
+
+        var target = validationService.lockGradingQuestion(
+                memberId, gameId, attemptId, questionId, requestId, answer);
+        SlotQuestion item = target.question();
+
+        var basis = objectMapper.readTree(item.getGradingBasis());
+        if (!(basis instanceof ObjectNode metadata)
+                || !metadata.path("gradingSnapshot").isObject()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        // 최초 판정을 다른 결과로 덮어쓰지 않는다.
+        if (metadata.has("pendingEssayGrade")) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
+        }
+
+        metadata.set("pendingEssayGrade", objectMapper.valueToTree(grade));
+        item.preserveEssayGrade(objectMapper.writeValueAsString(metadata));
     }
 
     // 트랜잭션 종료 후에도 출제 문항 엔티티를 다시 조회하지 않고 채점할 수 있다.

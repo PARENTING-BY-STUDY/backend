@@ -25,8 +25,10 @@ class EssayAnswerServiceTest {
     private final EssayAnswerPreparationService preparationService =
             mock(EssayAnswerPreparationService.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
-    private final EssayAnswerService service =
-            new EssayAnswerService(gradingClient, preparationService, idempotencyService);
+    private final EssayGradingRecoveryService recoveryService =
+            mock(EssayGradingRecoveryService.class);
+    private final EssayAnswerService service = new EssayAnswerService(
+            gradingClient, preparationService, idempotencyService, recoveryService);
 
     // 제출 준비 단계에서 만든 AI 요청과 답안에 일치한 핵심어 목록을 재현한다.
     private EssayAnswerPreparationService.PreparedAnswer prepared(
@@ -110,6 +112,9 @@ class EssayAnswerServiceTest {
         verify(idempotencyService).hasCompletedRequest(1L, requestId, operation);
         verify(preparationService).prepare(1L, 2L, 3L, 101L, key, request);
         verify(gradingClient).grade(aiRequest);
+        // 채점 결과가 최종 저장 전에 보존됐는지 확인한다.
+        verify(preparationService).preserveGrade(
+                1L, 2L, 3L, 101L, requestId, answer, expectedGrade);
         verifyNoMoreInteractions(preparationService, gradingClient);
     }
 

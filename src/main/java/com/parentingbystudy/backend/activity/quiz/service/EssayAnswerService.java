@@ -23,6 +23,7 @@ public class EssayAnswerService {
     private final EssayGradingClient gradingClient;
     private final EssayAnswerPreparationService preparationService;
     private final IdempotencyService idempotencyService;
+    private final EssayGradingRecoveryService recoveryService;
 
     // 완료된 동일 요청은 저장된 응답을 반환하고 새 제출만 채점한다. (ACT-API-005)
     // AI 응답을 기다리는 동안 DB 잠금을 유지하지 않도록 외부 트랜잭션을 차단한다.
@@ -49,16 +50,34 @@ public class EssayAnswerService {
             return new ReplayedAnswer(saved);
         }
 
-        // 접수 트랜잭션에서 문항을 잠그고 최초 답안 저장 또는 재채점 전환을 마친다.
-        var prepared = preparationService.prepare(
-                memberId, gameId, attemptId, questionId, key, request);
+        EssayAnswerPreparationService.PreparedAnswer prepared;
+        try {
+            // 최초 제출 또는 503 이후의 정상 재시도만 접수한다. (ACT-API-005)
+            prepared = preparationService.prepare(
+                    memberId, gameId, attemptId, questionId, key, request);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() != ErrorCode.ANSWER_ALREADY_SUBMITTED) {
+                throw exception;
+            }
+
+            // AI 판정 저장 후 최종 결과 반영에 실패한 경우 저장된 판정을 재사용한다.
+            // 같은 키와 답안인지 다시 확인하고, 진행 중이면 기존 중복 제출 오류를 유지한다.
+            var preserved = recoveryService.findPreservedGrade(
+                    memberId, gameId, attemptId, questionId, requestId, request.answer());
+
+            if (preserved.isEmpty()) {
+                throw exception;
+            }
+
+            return new GradedAnswer(requestId, preserved.get());
+        }
 
         // 접수 트랜잭션이 커밋된 뒤 AI를 호출한다. (ACT-API-005)
         Grade grade;
         try {
             grade = gradeAnswer(prepared);
         } catch (BusinessException exception) {
-            // 자동 재시도를 소진한 경우 문항을 재시도 대기로 복구한 뒤 503을 전달한다.
+            // 503은 최초 키와 답안을 유지한 채 재시도 대기로 전환한다.
             // 422 판정 불가는 gradeAnswer()에서 UNGRADABLE로 처리한다.
             if (exception.getErrorCode() == ErrorCode.AI_SERVICE_UNAVAILABLE) {
                 preparationService.markRetryPending(
@@ -66,6 +85,10 @@ public class EssayAnswerService {
             }
             throw exception;
         }
+
+        // 최종 결과 저장이 실패하더라도 다음 동일 요청에서 이 판정을 재사용한다.
+        preparationService.preserveGrade(
+                memberId, gameId, attemptId, questionId, requestId, request.answer(), grade);
 
         return new GradedAnswer(requestId, grade);
     }

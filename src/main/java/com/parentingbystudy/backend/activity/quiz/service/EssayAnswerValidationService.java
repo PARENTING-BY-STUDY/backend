@@ -146,8 +146,13 @@ public class EssayAnswerValidationService {
         String savedKey = objectMapper.readTree(item.getGradingBasis())
                 .path("submissionRequestId").asString("");
 
-        if (!requestId.toString().equals(savedKey)
-                || !item.getWrittenAnswer().equals(answer)) {
+        // 다른 키로 이미 접수된 문항의 채점 결과를 가져올 수 없다. (ACT-API-005)
+        if (!requestId.toString().equals(savedKey)) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
+        }
+
+        // 최초 키를 그대로 사용하면서 답안을 바꾼 경우 멱등성 충돌로 처리한다.
+        if (!item.getWrittenAnswer().equals(answer)) {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
 
