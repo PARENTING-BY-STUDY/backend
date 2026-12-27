@@ -1,18 +1,62 @@
 package com.parentingbystudy.backend.activity.quiz.service;
 
+import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.integration.ai.client.EssayGradingClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class EssayAnswerService {
 
     private final EssayGradingClient gradingClient;
+    private final EssayAnswerPreparationService preparationService;
+    private final IdempotencyService idempotencyService;
+
+    // 완료된 동일 요청은 저장된 응답을 반환하고 새 제출만 채점한다. (ACT-API-005)
+    // AI 응답을 기다리는 동안 DB 잠금을 유지하지 않도록 외부 트랜잭션을 차단한다.
+    @Transactional(propagation = Propagation.NEVER)
+    public SubmissionResult submitAnswer(
+            long memberId, long gameId, long attemptId, long questionId,
+            String key, EssayAnswerRequest request) {
+
+        UUID requestId = IdempotencyKey.parse(key, true);
+        String operation = "POST /v1/games/%d/quiz-attempts/%d/questions/%d/answers"
+                .formatted(gameId, attemptId, questionId);
+
+        // 완료된 키라도 답안이 달라지면 공통 멱등성 서비스가 409로 거절한다.
+        if (idempotencyService.hasCompletedRequest(memberId, requestId, operation)) {
+            var saved = idempotencyService.execute(
+                    memberId, key, true, operation, gameId, request.answer(),
+                    () -> {
+                        throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+                    },
+                    () -> {
+                        throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+                    }
+            );
+            return new ReplayedAnswer(saved);
+        }
+
+        // 접수 트랜잭션에서 문항을 잠그고 최초 답안 저장 또는 재채점 전환을 마친다.
+        var prepared = preparationService.prepare(
+                memberId, gameId, attemptId, questionId, key, request);
+
+        // 접수 트랜잭션이 커밋된 뒤에만 AI를 호출한다.
+        Grade grade = gradeAnswer(prepared);
+        return new GradedAnswer(requestId, grade);
+    }
 
     // 제출 접수 트랜잭션이 끝난 뒤 준비된 요청으로 AI를 호출한다. (ACT-API-005)
     public Grade gradeAnswer(EssayAnswerPreparationService.PreparedAnswer prepared) {
@@ -40,6 +84,20 @@ public class EssayAnswerService {
             // 일시 장애 등은 호출한 쪽에서 답안을 보존하고 재개할 수 있도록 전달한다.
             throw exception;
         }
+    }
+
+    // 저장된 최종 응답과 이번에 새로 채점한 결과를 구분한다.
+    public sealed interface SubmissionResult permits ReplayedAnswer, GradedAnswer {
+    }
+
+    // 완료된 요청은 이전 HTTP 상태 코드와 응답 본문을 그대로 사용한다.
+    public record ReplayedAnswer(IdempotencyResult<JsonNode> response)
+            implements SubmissionResult {
+    }
+
+    // 새 채점 결과는 이후 결과 저장 트랜잭션에서 문항과 보상에 반영한다.
+    public record GradedAnswer(UUID requestId, Grade grade)
+            implements SubmissionResult {
     }
 
     public enum GradingStatus {

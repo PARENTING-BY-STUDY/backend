@@ -1,27 +1,32 @@
 package com.parentingbystudy.backend.activity.quiz.service;
 
+import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerService.GradingStatus;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.integration.ai.client.EssayGradingClient;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingRequest;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingResponse;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class EssayAnswerServiceTest {
 
     private final EssayGradingClient gradingClient = mock(EssayGradingClient.class);
-    private final EssayAnswerService service = new EssayAnswerService(gradingClient);
+    private final EssayAnswerPreparationService preparationService =
+            mock(EssayAnswerPreparationService.class);
+    private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final EssayAnswerService service =
+            new EssayAnswerService(gradingClient, preparationService, idempotencyService);
 
     // 제출 준비 단계에서 만든 AI 요청과 답안에 일치한 핵심어 목록을 재현한다.
     private EssayAnswerPreparationService.PreparedAnswer prepared(
@@ -31,6 +36,81 @@ class EssayAnswerServiceTest {
                 request,
                 List.of(matchedKeywords)
         );
+    }
+
+    // 완료된 동일 요청은 저장된 응답을 반환하고 제출 준비와 AI 채점을 건너뛴다. (ACT-API-005)
+    @Test
+    void replaysCompletedAnswerWithoutCallingAi() {
+        var requestId = UUID.fromString("12345678-1234-4234-8234-123456789abc");
+        String key = requestId.toString();
+        String operation = "POST /v1/games/2/quiz-attempts/3/questions/101/answers";
+        var request = new EssayAnswerRequest("일반 규칙이 적용되지 않는다.");
+        var saved = new IdempotencyResult<JsonNode>(
+                200, new tools.jackson.databind.ObjectMapper().readTree("""
+                        {"questionId":"101","correct":true}
+                        """));
+
+        when(idempotencyService.hasCompletedRequest(1L, requestId, operation)).thenReturn(true);
+        when(idempotencyService.execute(
+                eq(1L), eq(key), eq(true), eq(operation), eq(2L), eq(request.answer()),
+                any(), any()))
+                .thenReturn(saved);
+
+        var result = service.submitAnswer(1L, 2L, 3L, 101L, key, request);
+
+        assertThat(result).isEqualTo(new EssayAnswerService.ReplayedAnswer(saved));
+        verifyNoInteractions(preparationService, gradingClient);
+    }
+
+    // 같은 키로 답안을 바꿔 공통 멱등성 검사가 거절하면 채점을 시작하지 않는다.
+    @Test
+    void propagatesConflictWhenAnswerChangesForCompletedKey() {
+        var requestId = UUID.fromString("12345678-1234-4234-8234-123456789abc");
+        String key = requestId.toString();
+        String operation = "POST /v1/games/2/quiz-attempts/3/questions/101/answers";
+        var request = new EssayAnswerRequest("최초 제출과 다른 답안");
+
+        when(idempotencyService.hasCompletedRequest(1L, requestId, operation)).thenReturn(true);
+        when(idempotencyService.execute(
+                eq(1L), eq(key), eq(true), eq(operation), eq(2L), eq(request.answer()),
+                any(), any()))
+                .thenThrow(new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+
+        assertThatThrownBy(() -> service.submitAnswer(1L, 2L, 3L, 101L, key, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+
+        verifyNoInteractions(preparationService, gradingClient);
+    }
+
+    // 새 요청은 제출 준비를 한 번 거친 뒤 준비된 AI 요청으로 한 번만 채점한다.
+    @Test
+    void preparesAndGradesNewAnswerOnce() {
+        String answer = "예외 조건이 있으면 일반 규칙이 적용되지 않는다.";
+        var request = new EssayAnswerRequest(answer);
+        var aiRequest = prepareRequest(answer, "예외 조건", "일반 규칙");
+        var preparedAnswer = prepared(aiRequest, "예외 조건", "일반 규칙");
+        UUID requestId = preparedAnswer.requestId();
+        String key = requestId.toString();
+        String operation = "POST /v1/games/2/quiz-attempts/3/questions/101/answers";
+
+        when(idempotencyService.hasCompletedRequest(1L, requestId, operation)).thenReturn(false);
+        when(preparationService.prepare(1L, 2L, 3L, 101L, key, request))
+                .thenReturn(preparedAnswer);
+        when(gradingClient.grade(aiRequest))
+                .thenReturn(new EssayGradingResponse("101", true, "적용 제외를 설명함"));
+
+        var result = service.submitAnswer(1L, 2L, 3L, 101L, key, request);
+
+        var expectedGrade = new EssayAnswerService.Grade(
+                GradingStatus.CORRECT, "적용 제외를 설명함", List.of("예외 조건", "일반 규칙"));
+        assertThat(result).isEqualTo(new EssayAnswerService.GradedAnswer(requestId, expectedGrade));
+
+        verify(idempotencyService).hasCompletedRequest(1L, requestId, operation);
+        verify(preparationService).prepare(1L, 2L, 3L, 101L, key, request);
+        verify(gradingClient).grade(aiRequest);
+        verifyNoMoreInteractions(preparationService, gradingClient);
     }
 
     // 제출 준비 단계에서 빈 답안으로 판정되면 AI 호출 없이 오답으로 처리한다. (ACT-API-005)
