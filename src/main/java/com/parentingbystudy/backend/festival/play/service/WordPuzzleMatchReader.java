@@ -56,6 +56,12 @@ class WordPuzzleMatchReader {
                 questions, findPlays(questions));
     }
 
+    // 제출할 경기를 잠근 후 조회 (동시 제출 시 중복 채점 방지)
+    WordPuzzleMatch readForUpdate(long gameId, int year, long matchId) {
+        matchRepository.findByIdForUpdate(matchId);
+        return read(gameId, year, matchId);
+    }
+
     // 워드 퍼즐을 선택한 수확제 조회
     private Festival findFestival(long gameId, int year) {
         return festivalRepository.findByDaughterIdAndGameYear(gameId, year)
