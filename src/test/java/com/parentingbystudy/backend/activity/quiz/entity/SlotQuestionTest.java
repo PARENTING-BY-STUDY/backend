@@ -94,6 +94,60 @@ class SlotQuestionTest {
         assertThat(question.getGradingBasis()).isEqualTo(GRADING_BASIS);
     }
 
+    // 503 이후에도 최초 답안과 요청 키, 출제 당시 채점 기준을 보존한다.
+    @Test
+    void preservesFirstSubmissionAfterAiFailure() {
+        var question = openedQuestion(GRADING_BASIS);
+        question.recordFirstEssaySubmission(REQUEST_ID, "최초 답안", objectMapper);
+        String basis = question.getGradingBasis();
+
+        question.markEssayRetryPending();
+
+        assertThat(question.getAnswerState()).isEqualTo("RETRY_PENDING");
+        assertThat(question.getWrittenAnswer()).isEqualTo("최초 답안");
+        assertThat(question.getGradingBasis()).isEqualTo(basis);
+        assertThat(question.getCorrect()).isNull();
+        assertThat(question.getStressDelta()).isNull();
+        assertThat(question.getAnsweredAt()).isNull();
+
+        question.startEssayGradingRetry();
+
+        assertThat(question.getAnswerState()).isNull();
+        assertThat(question.getWrittenAnswer()).isEqualTo("최초 답안");
+        assertThat(question.getGradingBasis()).isEqualTo(basis);
+    }
+
+    // 이미 확정된 결과를 늦게 도착한 장애 응답이 덮어쓸 수 없다.
+    @Test
+    void rejectsRetryAfterFinalGrade() {
+        var question = openedQuestion(GRADING_BASIS);
+        question.recordFirstEssaySubmission(REQUEST_ID, "답안", objectMapper);
+        Instant now = Instant.parse("2026-12-27T01:00:00Z");
+        question.finishEssayGrading(true, (short) -10, question.getGradingBasis(), now);
+
+        assertThatThrownBy(question::markEssayRetryPending)
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(question.getAnswerState()).isEqualTo("SUBMITTED");
+        assertThat(question.getCorrect()).isTrue();
+        assertThat(question.getStressDelta()).isEqualTo((short) -10);
+    }
+
+    // AI 판정 불가는 오답과 구분하고 스트레스 변화량을 0으로 기록한다.
+    @Test
+    void completesUngradableWithZeroStress() {
+        var question = openedQuestion(GRADING_BASIS);
+        question.recordFirstEssaySubmission(REQUEST_ID, "답안", objectMapper);
+        Instant now = Instant.parse("2026-12-27T01:00:00Z");
+
+        question.finishEssayGrading(null, (short) 0, question.getGradingBasis(), now);
+
+        assertThat(question.getAnswerState()).isEqualTo("UNGRADABLE");
+        assertThat(question.getCorrect()).isNull();
+        assertThat(question.getStressDelta()).isEqualTo((short) 0);
+        assertThat(question.getAnsweredAt()).isEqualTo(now);
+    }
+
     private SlotQuestion openedQuestion(String gradingBasis) {
         SlotQuestion question = new SlotQuestion(1L, 7L, (short) 1, "출제 문항", gradingBasis);
         question.open(Instant.parse("2026-12-27T00:00:00Z"));

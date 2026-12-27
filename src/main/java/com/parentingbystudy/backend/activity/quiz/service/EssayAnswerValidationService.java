@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -51,29 +52,12 @@ public class EssayAnswerValidationService {
             long memberId, long gameId, long attemptId, long questionId,
             UUID requestId, String answer) {
 
-        // 4지선다와 O/X에 맞춰 딸, 월간 일정, 행동칸, 출제 문항 순서로 잠근다.
-        DaughterState daughter = daughterService.getDaughterForUpdate(memberId, gameId);
-
-        Long monthPlanId = actionSlotRepository
-                .findMonthPlanIdBySlotIdAndDaughterId(attemptId, gameId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
-
-        MonthPlan monthPlan = monthPlanRepository.findByMonthPlanIdForUpdate(monthPlanId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
-
-        ActionSlot slot = actionSlotRepository.findBySlotIdForUpdate(attemptId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
-
-        if (!monthPlanId.equals(slot.getMonthPlanId())) {
-            throw new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND);
-        }
-
-        // 요청 경로의 문항 ID는 행동칸에 실제로 출제된 문항의 ID다.
-        var questions = slotQuestionRepository.findBySlotIdForUpdate(attemptId);
-        SlotQuestion slotQuestion = questions.stream()
-                .filter(item -> item.getSlotQuestionId() == questionId)
-                .findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+        var locked = lockAttempt(memberId, gameId, attemptId, questionId);
+        DaughterState daughter = locked.daughter();
+        MonthPlan monthPlan = locked.monthPlan();
+        ActionSlot slot = locked.slot();
+        var questions = locked.questions();
+        SlotQuestion slotQuestion = locked.slotQuestion();
 
         validateSubmission(slotQuestion, requestId, answer);
         validateSlot(daughter, monthPlan, slot);
@@ -99,6 +83,75 @@ public class EssayAnswerValidationService {
         }
 
         return new ValidatedAnswer(slotQuestion, question);
+    }
+
+    // 제출 접수와 채점 결과 반영에서 같은 순서로 잠금을 획득한다. (ACT-API-005)
+    private LockedAttempt lockAttempt(
+            long memberId, long gameId, long attemptId, long questionId) {
+
+        // 4지선다와 O/X에 맞춰 딸, 월간 일정, 행동칸, 출제 문항 순서로 잠근다.
+        DaughterState daughter = daughterService.getDaughterForUpdate(memberId, gameId);
+
+        Long monthPlanId = actionSlotRepository
+                .findMonthPlanIdBySlotIdAndDaughterId(attemptId, gameId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+
+        MonthPlan monthPlan = monthPlanRepository.findByMonthPlanIdForUpdate(monthPlanId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+
+        ActionSlot slot = actionSlotRepository.findBySlotIdForUpdate(attemptId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+
+        if (!monthPlanId.equals(slot.getMonthPlanId())) {
+            throw new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND);
+        }
+
+        // 요청 경로의 문항 ID는 행동칸에 실제로 출제된 문항의 ID다.
+        var questions = slotQuestionRepository.findBySlotIdForUpdate(attemptId);
+        SlotQuestion slotQuestion = questions.stream()
+                .filter(item -> item.getSlotQuestionId() == questionId)
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
+
+        return new LockedAttempt(daughter, monthPlan, slot, questions, slotQuestion);
+    }
+
+    private record LockedAttempt(
+            DaughterState daughter, MonthPlan monthPlan, ActionSlot slot,
+            List<SlotQuestion> questions, SlotQuestion slotQuestion) {
+    }
+
+    // AI 호출 뒤에는 최초 제출 키와 답안을 대조하고 현재 채점 중인 문항만 가져온다.
+    // 장애 복구는 접수 이후 자료 상태가 바뀌어도 최초 답안을 보존할 수 있어야 한다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public SlotQuestion lockGradingQuestion(
+            long memberId, long gameId, long attemptId, long questionId,
+            UUID requestId, String answer) {
+
+        var locked = lockAttempt(memberId, gameId, attemptId, questionId);
+        SlotQuestion item = locked.slotQuestion();
+
+        if (locked.questions().size() != QUESTION_COUNT
+                || locked.slot().getActivityType() != ActivityType.WRITTEN_ANSWER
+                || locked.slot().getStatus() != ActionSlotStatus.IN_PROGRESS
+                || item.getAnswerState() != null
+                || item.getWrittenAnswer() == null) {
+            throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
+        }
+
+        if (item.getGradingBasis() == null || item.getGradingBasis().isBlank()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        String savedKey = objectMapper.readTree(item.getGradingBasis())
+                .path("submissionRequestId").asString("");
+
+        if (!requestId.toString().equals(savedKey)
+                || !item.getWrittenAnswer().equals(answer)) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        }
+
+        return item;
     }
 
     // 출제 문항을 잠근 상태에서 최초 제출, 채점 중, 재시도 대기를 구분한다. (ACT-API-005)

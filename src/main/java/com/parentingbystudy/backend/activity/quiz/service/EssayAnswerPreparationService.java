@@ -84,6 +84,19 @@ public class EssayAnswerPreparationService {
         return new PreparedAnswer(requestId, gradingRequest, matchedKeywords);
     }
 
+    // AI 장애를 사용자에게 전달하기 전에 재시도 대기 상태를 별도로 커밋한다. (ACT-API-005)
+    // 최초 요청 키와 답안은 보존하고 행동칸과 스탯은 변경하지 않는다.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markRetryPending(
+            long memberId, long gameId, long attemptId, long questionId,
+            UUID requestId, String answer) {
+
+        var question = validationService.lockGradingQuestion(
+                memberId, gameId, attemptId, questionId, requestId, answer);
+
+        question.markEssayRetryPending();
+    }
+
     // 트랜잭션 종료 후에도 출제 문항 엔티티를 다시 조회하지 않고 채점할 수 있다.
     // 빈 답안이면 gradingRequest가 null이다.
     public record PreparedAnswer(

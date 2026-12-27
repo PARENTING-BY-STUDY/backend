@@ -124,6 +124,38 @@ public class SlotQuestion {
         this.answerState = null;
     }
 
+    // AI 장애 시 최초 답안과 제출 키, 출제 당시 채점 기준을 유지한다. (ACT-API-005)
+    public void markEssayRetryPending() {
+        requireEssayGradingInProgress();
+        this.answerState = "RETRY_PENDING";
+    }
+
+    // 판정 불가는 정오를 미확정으로 두고 실제 스트레스 변화량을 0으로 기록한다.
+    public void finishEssayGrading(
+            Boolean correct, short stressDelta, String gradingBasis, Instant answeredAt) {
+        requireEssayGradingInProgress();
+
+        if (correct == null && stressDelta != 0) {
+            throw new IllegalArgumentException("판정 불가 문항에는 스트레스를 반영할 수 없습니다.");
+        }
+
+        Objects.requireNonNull(gradingBasis, "gradingBasis");
+        Objects.requireNonNull(answeredAt, "answeredAt");
+
+        this.correct = correct;
+        this.stressDelta = stressDelta;
+        this.gradingBasis = gradingBasis;
+        this.answeredAt = answeredAt;
+        this.answerState = correct == null ? "UNGRADABLE" : "SUBMITTED";
+    }
+
+    // 빈 문자열도 제출된 답안이므로 null 여부로 최초 제출 기록을 확인한다.
+    private void requireEssayGradingInProgress() {
+        if (openedAt == null || writtenAnswer == null || answerState != null || answeredAt != null) {
+            throw new IllegalStateException("채점 중인 주관식 문항만 처리할 수 있습니다.");
+        }
+    }
+
     // 시간 내에 제출한 O/X 선택값과 채점 결과를 기록한다. (ACT-API-003)
     public void submitTimedOxAnswer(
             boolean answer, boolean correct, short stressDelta, Instant answeredAt) {

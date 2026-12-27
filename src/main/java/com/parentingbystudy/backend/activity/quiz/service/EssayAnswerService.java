@@ -53,8 +53,20 @@ public class EssayAnswerService {
         var prepared = preparationService.prepare(
                 memberId, gameId, attemptId, questionId, key, request);
 
-        // 접수 트랜잭션이 커밋된 뒤에만 AI를 호출한다.
-        Grade grade = gradeAnswer(prepared);
+        // 접수 트랜잭션이 커밋된 뒤 AI를 호출한다. (ACT-API-005)
+        Grade grade;
+        try {
+            grade = gradeAnswer(prepared);
+        } catch (BusinessException exception) {
+            // 자동 재시도를 소진한 경우 문항을 재시도 대기로 복구한 뒤 503을 전달한다.
+            // 422 판정 불가는 gradeAnswer()에서 UNGRADABLE로 처리한다.
+            if (exception.getErrorCode() == ErrorCode.AI_SERVICE_UNAVAILABLE) {
+                preparationService.markRetryPending(
+                        memberId, gameId, attemptId, questionId, requestId, request.answer());
+            }
+            throw exception;
+        }
+
         return new GradedAnswer(requestId, grade);
     }
 

@@ -213,6 +213,28 @@ class EssayAnswerServiceTest {
                 .isSameAs(exception);
     }
 
+    // AI 장애가 발생하면 최초 제출 정보로 재시도 대기 처리를 요청하고 원래 예외를 전달한다.
+    @Test
+    void restoresRetryPendingWhenAiIsUnavailable() {
+        String answer = "예외 조건이 있으면 일반 규칙이 적용되지 않는다.";
+        var request = new EssayAnswerRequest(answer);
+        var aiRequest = prepareRequest(answer, "예외 조건");
+        var preparedAnswer = prepared(aiRequest, "예외 조건");
+        UUID requestId = preparedAnswer.requestId();
+        String key = requestId.toString();
+
+        when(preparationService.prepare(1L, 2L, 3L, 101L, key, request))
+                .thenReturn(preparedAnswer);
+        var failure = new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+        when(gradingClient.grade(aiRequest)).thenThrow(failure);
+
+        assertThatThrownBy(() -> service.submitAnswer(1L, 2L, 3L, 101L, key, request))
+                .isSameAs(failure);
+
+        verify(preparationService).markRetryPending(1L, 2L, 3L, 101L, requestId, answer);
+        verify(gradingClient).grade(aiRequest);
+    }
+
     // AI 클라이언트에 전달할 요청의 기댓값을 만든다.
     private EssayGradingRequest prepareRequest(String answer, String... keywords) {
         return new EssayGradingRequest(

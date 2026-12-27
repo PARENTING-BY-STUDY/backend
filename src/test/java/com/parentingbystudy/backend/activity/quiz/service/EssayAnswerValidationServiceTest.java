@@ -214,6 +214,41 @@ class EssayAnswerValidationServiceTest {
         assertValidationError(QUESTION_ID, ErrorCode.IDEMPOTENCY_KEY_REUSED);
     }
 
+    // 최초 키와 답안이 일치하면 채점 중인 자기 문항의 결과를 반영할 수 있다.
+    @Test
+    void locksGradingQuestionForOriginalSubmission() {
+        prepareGradingAnswer(REQUEST_ID, ANSWER);
+
+        var result = service.lockGradingQuestion(
+                MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, ANSWER);
+
+        assertThat(result).isSameAs(slotQuestion);
+    }
+
+    // 다른 답안의 채점 결과가 현재 문항을 덮어쓰는 것을 막는다.
+    @Test
+    void rejectsGradingResultForChangedAnswer() {
+        prepareGradingAnswer(REQUEST_ID, ANSWER);
+
+        assertThatThrownBy(() -> service.lockGradingQuestion(
+                MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, "변경된 답안"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+    }
+
+    // 재시도 대기로 전환된 문항에 이전 채점 결과를 반영하지 않는다.
+    @Test
+    void rejectsLateResultWhileRetryIsPending() {
+        preparePendingAnswer(REQUEST_ID, ANSWER);
+
+        assertThatThrownBy(() -> service.lockGradingQuestion(
+                MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, ANSWER))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode())
+                                .isEqualTo(ErrorCode.ANSWER_ALREADY_SUBMITTED));
+    }
+
     // 최초 제출 키와 답안이 저장됐지만 아직 채점 결과가 확정되지 않은 상태를 재현한다.
     private void prepareGradingAnswer(UUID requestId, String answer) {
         when(slotQuestion.getAnswerState()).thenReturn(null);
