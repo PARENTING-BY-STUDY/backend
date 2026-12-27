@@ -14,6 +14,21 @@ public class QuizFinishRepository {
     private final EntityManager entityManager;
     private final JdbcClient jdbcClient;
 
+    // 이어풀기에서 시간 초과로 엔딩이 확정되면 미공개 문항을 다시 열지 않는다. (ACT-API-011)
+    public boolean hasEnded(long gameId) {
+        return jdbcClient.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM tbl_daughter
+                    WHERE daughter_id = :gameId
+                      AND lifecycle_state = 'ENDED'
+                )
+                """)
+                .param("gameId", gameId)
+                .query(Boolean.class)
+                .single();
+    }
+
     // O/X·주관식의 엔티티 변경과 4지선다의 SQL 갱신을 모두 포함한다. (ACT-API-007)
     public List<FinalQuestion> findFinalQuestions(long slotId) {
         entityManager.flush();

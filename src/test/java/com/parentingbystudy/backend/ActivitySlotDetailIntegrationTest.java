@@ -132,6 +132,31 @@ class ActivitySlotDetailIntegrationTest {
     }
 
     @Test
+    void hidesNextQuestionAfterFinalDecemberTimeoutAcrossRepeatedGets() throws Exception {
+        prepareExpiredTimedOxQuestion();
+        QuizEndingTestData.prepare(jdbc, 180);
+
+        // 첫 조회에서 두 번째 문항의 시간 초과를 확정하고 세 번째 문항을 숨긴다. (ACT-API-011)
+        mvc.perform(ownedSlotRequest())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answeredCount").value(2))
+                .andExpect(jsonPath("$.question").doesNotExist())
+                .andExpect(jsonPath("$.remainingTimeSec").doesNotExist());
+
+        // 재조회에서도 확정된 답안 수를 유지하고 다음 문항을 공개하지 않는다.
+        mvc.perform(ownedSlotRequest())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answeredCount").value(2))
+                .andExpect(jsonPath("$.question").doesNotExist());
+
+        assertThat(jdbc.queryForObject("""
+                SELECT answer_state FROM tbl_slot_question WHERE slot_question_id = 4952
+                """, String.class)).isEqualTo("TIMED_OUT");
+
+        QuizEndingTestData.assertInterrupted(jdbc, 4952L);
+    }
+
+    @Test
     void expiresCurrentTimedOxQuestionOnlyOnceAcrossRepeatedGets() throws Exception {
         prepareExpiredTimedOxQuestion();
 

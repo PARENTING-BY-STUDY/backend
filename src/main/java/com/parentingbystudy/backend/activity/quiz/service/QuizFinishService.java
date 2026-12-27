@@ -14,6 +14,8 @@ import com.parentingbystudy.backend.activity.quiz.service.QuizPerfectBonusServic
 import com.parentingbystudy.backend.daughter.core.entity.Daughter;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterStats;
+import com.parentingbystudy.backend.ending.service.EndingService;
+import com.parentingbystudy.backend.relationship.service.RunawayJudgeService.Outcome;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
@@ -33,6 +35,10 @@ import static com.parentingbystudy.backend.activity.quiz.service.QuizQuestionSel
 @Transactional(propagation = Propagation.MANDATORY)
 public class QuizFinishService {
 
+    private static final int FINAL_YEAR = 6;
+    private static final int FINAL_MONTH = 12;
+    private static final int MONTH_SLOT_COUNT = 3;
+
     private final DaughterService daughterService;
     private final MonthPlanRepository monthPlanRepository;
     private final ActionSlotRepository actionSlotRepository;
@@ -41,6 +47,7 @@ public class QuizFinishService {
     private final QuizBaseGrowthService baseGrowthService;
     private final QuizPerfectBonusService perfectBonusService;
     private final MonthCompletionService monthCompletionService;
+    private final EndingService endingService;
 
     // 마지막 답안 또는 시간 초과를 저장한 트랜잭션에서 호출한다. (ACT-API-003, ACT-API-004)
     public ActionResult finishObjective(
@@ -152,11 +159,39 @@ public class QuizFinishService {
         slot.completeQuiz();
         ActionResult savedResult = actionResultRepository.saveAndFlush(result);
 
-        // 완료된 행동칸의 가출 판정과 월간 전환은 기존 일정 서비스에서 수행한다. (SCH-API-002)
-        monthCompletionService.handleActionCompletion(
-                memberId, gameId, daughter.year(), daughter.month(), slotId);
+        // 마지막 달에는 완료한 칸의 성장과 결과를 먼저 확정한다. (ACT-API-007, END-API-001)
+        if (daughter.year() == FINAL_YEAR && daughter.month() == FINAL_MONTH) {
+            if (before.stress() == Daughter.MAX_STRESS
+                    || isFinalMonthCompleted(planId)) {
+                endingService.decideEnding(memberId, gameId);
+            }
+        } else {
+            monthCompletionService.handleActionCompletion(
+                    memberId, gameId, daughter.year(), daughter.month(), slotId);
+        }
 
         return savedResult;
+    }
+
+    // 마지막 달에도 진행 중인 칸과 시작하지 않은 칸이 있으면 정상 엔딩을 보류한다. (END-API-001)
+    private boolean isFinalMonthCompleted(long planId) {
+        List<ActionSlot> slots = actionSlotRepository.findByMonthPlanIdForUpdate(planId);
+
+        return slots.size() == MONTH_SLOT_COUNT
+                && slots.stream().allMatch(slot -> slot.getStatus() == ActionSlotStatus.COMPLETED);
+    }
+
+    // 중간 문항에서 엔딩이 확정되면 해당 칸은 미완료로 두고 부분 보상을 지급하지 않는다.
+    // 답안과 스트레스 변경은 엔딩 판정과 같은 트랜잭션에서 확정한다. (REL-API-004, END-API-001)
+    public void handleInterruption(long memberId, long gameId, Outcome outcome) {
+        if (outcome == Outcome.ENDING_REQUIRED) {
+            endingService.decideEnding(memberId, gameId);
+            return;
+        }
+
+        if (outcome != Outcome.RUNAWAY) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
     }
 
     private void validateQuestions(

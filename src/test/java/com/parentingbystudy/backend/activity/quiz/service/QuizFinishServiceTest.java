@@ -14,10 +14,12 @@ import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterState;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterStats;
 import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.relationship.service.RunawayJudgeService;
 import com.parentingbystudy.backend.schedule.entity.MonthPlan;
 import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import com.parentingbystudy.backend.schedule.service.MonthCompletionService;
+import com.parentingbystudy.backend.ending.service.EndingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +53,8 @@ class QuizFinishServiceTest {
     @Mock
     private MonthCompletionService monthCompletionService;
     @Mock
+    private EndingService endingService;
+    @Mock
     private ActionSlot slot;
     @Mock
     private MonthPlan plan;
@@ -62,7 +66,7 @@ class QuizFinishServiceTest {
         service = new QuizFinishService(
                 daughterService, monthPlanRepository, slotRepository, resultRepository,
                 finishRepository, new QuizBaseGrowthService(),
-                new QuizPerfectBonusService(), monthCompletionService);
+                new QuizPerfectBonusService(), monthCompletionService, endingService);
 
         when(daughterService.getDaughterForUpdate(1L, 2L))
                 .thenReturn(new DaughterState(
@@ -197,5 +201,102 @@ class QuizFinishServiceTest {
         verify(daughterService, never()).setGrowthStats(
                 anyLong(), anyLong(), any(), any(), any(), any());
         verify(resultRepository, never()).saveAndFlush(any(ActionResult.class));
+    }
+
+    // 마지막 달에 마지막 문항까지 확정된 O/X 행동칸을 준비한다. (ACT-API-007)
+    private void prepareFinalDecember(int stress) {
+        prepareActiveQuiz(ActivityType.TIMED_OX, List.of(
+                submitted(1, true, -5),
+                submitted(2, true, -5),
+                submitted(3, false, 20)));
+        prepareStats(30);
+
+        when(daughterService.getDaughterForUpdate(1L, 2L))
+                .thenReturn(new DaughterState(
+                        (short) 6, (short) 12, DaughterLifecycleState.RAISING, (short) stress));
+        when(plan.getGameYear()).thenReturn((short) 6);
+        when(plan.getGameMonth()).thenReturn((short) 12);
+        when(slot.getInitialStress()).thenReturn((short) (stress - 10));
+        when(daughterService.getStatsForUpdate(1L, 2L))
+                .thenReturn(new DaughterStats(
+                        10, 20, 30, 32, stress, 50, DaughterLifecycleState.RAISING));
+    }
+
+    @Test
+    void 마지막_달에_스트레스가_200이면_완료한_칸의_성장을_반영한_뒤_엔딩을_판정한다() {
+        prepareFinalDecember(200);
+
+        ActionResult result = service.finishObjective(1L, 2L, 3L, NOW);
+
+        assertThat(result.getAgilityDelta()).isEqualTo((short) 1);
+        assertThat(result.getStressDelta()).isEqualTo((short) 10);
+
+        // 마지막 행동칸의 성장과 저장 결과가 엔딩 판정에 포함돼야 한다. (END-API-001)
+        var order = inOrder(daughterService, slot, resultRepository, endingService);
+        order.verify(daughterService).setGrowthStats(1L, 2L, 10, 20, 31, null);
+        order.verify(slot).completeQuiz();
+        order.verify(resultRepository).saveAndFlush(any(ActionResult.class));
+        order.verify(endingService).decideEnding(1L, 2L);
+
+        verify(slotRepository, never()).findByMonthPlanIdForUpdate(4L);
+        verifyNoInteractions(monthCompletionService);
+    }
+
+    @Test
+    void 마지막_달에_세_칸이_모두_완료되면_스트레스가_200_미만이어도_엔딩을_판정한다() {
+        prepareFinalDecember(50);
+        ActionSlot first = mock(ActionSlot.class);
+        ActionSlot second = mock(ActionSlot.class);
+        when(first.getStatus()).thenReturn(ActionSlotStatus.COMPLETED);
+        when(second.getStatus()).thenReturn(ActionSlotStatus.COMPLETED);
+
+        // 모의 객체에도 실제 completeQuiz()의 상태 변경을 재현한다.
+        doAnswer(invocation -> {
+            when(slot.getStatus()).thenReturn(ActionSlotStatus.COMPLETED);
+            return null;
+        }).when(slot).completeQuiz();
+
+        when(slotRepository.findByMonthPlanIdForUpdate(4L))
+                .thenReturn(List.of(first, second, slot));
+
+        service.finishObjective(1L, 2L, 3L, NOW);
+
+        verify(endingService).decideEnding(1L, 2L);
+        verifyNoInteractions(monthCompletionService);
+    }
+
+    @Test
+    void 마지막_달에_남은_행동칸이_있으면_엔딩을_보류한다() {
+        prepareFinalDecember(50);
+        ActionSlot second = mock(ActionSlot.class);
+        ActionSlot third = mock(ActionSlot.class);
+        when(second.getStatus()).thenReturn(ActionSlotStatus.NOT_STARTED);
+
+        // 첫 칸만 완료된 상태에서 두 번째 칸이 남아 있는지 확인한다.
+        doAnswer(invocation -> {
+            when(slot.getStatus()).thenReturn(ActionSlotStatus.COMPLETED);
+            return null;
+        }).when(slot).completeQuiz();
+
+        when(slotRepository.findByMonthPlanIdForUpdate(4L))
+                .thenReturn(List.of(slot, second, third));
+
+        service.finishObjective(1L, 2L, 3L, NOW);
+
+        verify(slot).completeQuiz();
+        verify(resultRepository).saveAndFlush(any(ActionResult.class));
+        verifyNoInteractions(endingService, monthCompletionService);
+    }
+
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(
+            strictness = org.mockito.quality.Strictness.LENIENT)
+    void 중간_문항의_엔딩_신호는_부분_보상_없이_처리한다() {
+        // 중간 문항에서는 행동칸을 완료하거나 보상을 지급하지 않고 엔딩만 판정한다.
+        service.handleInterruption(1L, 2L, RunawayJudgeService.Outcome.ENDING_REQUIRED);
+
+        verify(endingService).decideEnding(1L, 2L);
+        verifyNoInteractions(resultRepository, finishRepository, monthCompletionService);
+        verify(slot, never()).completeQuiz();
     }
 }

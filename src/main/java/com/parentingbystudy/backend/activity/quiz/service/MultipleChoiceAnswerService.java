@@ -11,7 +11,6 @@ import com.parentingbystudy.backend.activity.quiz.repository.MultipleChoiceAnswe
 import com.parentingbystudy.backend.activity.quiz.service.MultipleChoiceAnswerValidationService.ValidatedAnswer;
 import com.parentingbystudy.backend.daughter.core.entity.Daughter;
 import com.parentingbystudy.backend.relationship.service.RunawayJudgeService;
-import com.parentingbystudy.backend.relationship.service.RunawayJudgeService.Outcome;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterStats;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.StatChangeResult;
@@ -125,10 +124,8 @@ public class MultipleChoiceAnswerService {
             var judgment = runawayJudgeService.judgeAfterStressChange(
                     gameId, daughter.year(), daughter.month(), attemptId);
 
-            if (judgment.outcome() != Outcome.RUNAWAY) {
-                // 기존 O/X와 동일하게 엔딩 우선 처리 연동 전에는 미확정 상태를 남기지 않는다.
-                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
-            }
+            // 마지막 달에 엔딩이 필요하면 현재 답안과 스트레스만 확정한다. (ACT-API-004, END-API-001)
+            quizFinishService.handleInterruption(memberId, gameId, judgment.outcome());
         } else {
             nextQuestion = openNextQuestion(attemptId, answer.nextQuestion(), now);
         }

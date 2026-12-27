@@ -81,6 +81,82 @@ class TimedOxAnswerIntegrationTest {
     }
 
     @Test
+    void endsOnceOnFirstTimedOxMistakeInFinalDecember() throws Exception {
+        QuizEndingTestData.prepare(jdbc, 180);
+        String token = sessions.issue(MEMBER_ID);
+        String key = UUID.randomUUID().toString();
+
+        // 첫 문항의 정답은 false이므로 오답으로 스트레스 상한에 도달한다. (ACT-API-003)
+        String first = mvc.perform(answerRequest(token, key, FIRST_QUESTION_ID, "{\"answer\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(false))
+                .andExpect(jsonPath("$.completed").value(false))
+                .andExpect(jsonPath("$.stats.stress").value(200))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+
+        QuizEndingTestData.assertInterrupted(jdbc, FIRST_QUESTION_ID);
+
+        // 같은 요청 키로 재시도해도 최초 응답을 반환하고 엔딩을 중복 저장하지 않는다.
+        String replay = mvc.perform(answerRequest(token, key, FIRST_QUESTION_ID, "{\"answer\":true}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(mapper.readTree(replay)).isEqualTo(mapper.readTree(first));
+        QuizEndingTestData.assertInterrupted(jdbc, FIRST_QUESTION_ID);
+    }
+
+    @Test
+    void settlesLastQuestionBeforeEndingAtMaximumStress() throws Exception {
+        QuizEndingTestData.prepare(jdbc, 190);
+        String token = sessions.issue(MEMBER_ID);
+
+        // 두 번 정답 후 마지막 오답으로 스트레스가 190 → 185 → 180 → 200이 된다.
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4951L,
+                        "{\"answer\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats.stress").value(185));
+
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4952L,
+                        "{\"answer\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats.stress").value(180));
+
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4953L,
+                        "{\"answer\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(false))
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andExpect(jsonPath("$.stats.stress").value(200));
+
+        // 마지막 문항까지 확정한 칸은 2개 정답의 기본 성장을 유지한다. (ACT-007)
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_result r
+                JOIN tbl_action_slot s ON s.slot_id = r.slot_id
+                WHERE r.slot_id = ? AND s.status_code = 'COMPLETED'
+                  AND r.agility_delta = 1 AND r.stress_delta = 10
+                  AND r.perfect_bonus_awarded = FALSE
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(1);
+
+        // 남은 행동칸이 있어도 마지막 달 스트레스 상한에서는 가출 없이 종료한다.
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_daughter
+                WHERE daughter_id = ? AND lifecycle_state = 'ENDED'
+                  AND current_game_year = 6 AND current_game_month = 12
+                  AND stress = 200
+                """, Integer.class, GAME_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_daughter_ending WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_runaway WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isZero();
+    }
+
+    @Test
     void finishesTimedOxOnceAndReplaysLastAnswer() throws Exception {
         String token = sessions.issue(MEMBER_ID);
         String lastKey = UUID.randomUUID().toString();
