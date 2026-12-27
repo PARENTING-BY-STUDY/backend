@@ -24,7 +24,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class QuizQuestionSelectionService {
 
-    private static final int OBJECTIVE_QUESTION_COUNT = 3;
+    static final int OBJECTIVE_QUESTION_COUNT = 3;
     private static final int SUBJECTIVE_QUESTION_COUNT = 1;
 
     private final QuestionRepository questionRepository;
