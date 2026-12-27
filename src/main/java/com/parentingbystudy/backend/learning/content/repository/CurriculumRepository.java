@@ -50,4 +50,25 @@ public class CurriculumRepository {
 
         return subtopicId;
     }
+
+    // 자료의 소주제와 개념 목록 (학습 순서) (AI-API-003)
+    public List<SubtopicConcepts> findSubtopics(long sourceId) {
+        return jdbcClient.sql("""
+                SELECT s.subtopic_id,
+                       array_agg(c.concept_key ORDER BY c.concept_key) AS concept_keys
+                FROM tbl_subtopic s
+                JOIN tbl_subtopic_concept c ON c.subtopic_id = s.subtopic_id
+                WHERE s.source_id = :sourceId
+                GROUP BY s.subtopic_id, s.sort_no
+                ORDER BY s.sort_no
+                """)
+                .param("sourceId", sourceId)
+                .query((row, rowNum) -> new SubtopicConcepts(
+                        row.getLong("subtopic_id"),
+                        List.of((String[]) row.getArray("concept_keys").getArray())))
+                .list();
+    }
+
+    public record SubtopicConcepts(long subtopicId, List<String> conceptKeys) {
+    }
 }
