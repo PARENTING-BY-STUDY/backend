@@ -304,6 +304,21 @@ class MonthlyScheduleIntegrationTest {
                 Integer.class)).isZero();
     }
 
+    // 대기를 해제하기 전에는 직접 일정을 편성해 대기를 우회할 수 없다. (SCH-API-002)
+    @Test
+    void rejectsScheduleWhileWaitingForSubtopic() throws Exception {
+        jdbc.update("""
+                INSERT INTO tbl_month_plan (daughter_id, game_year, game_month, plan_state)
+                VALUES (9701, 1, 1, 'WAITING_FOR_SUBTOPIC')
+                """);
+        mvc.perform(schedule(9701L, 1, 1, sessions.issue(9601L), UUID.randomUUID().toString(), VALID_REQUEST))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("SCHEDULE_NOT_ALLOWED"));
+        assertThat(jdbc.queryForObject("""
+                SELECT plan_state FROM tbl_month_plan WHERE daughter_id = 9701 AND game_year = 1 AND game_month = 1
+                """, String.class)).isEqualTo("WAITING_FOR_SUBTOPIC");
+    }
+
     private MockHttpServletRequestBuilder schedule(
             long gameId, int year, int month,
             String token, String key, String body) {

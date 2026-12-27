@@ -477,6 +477,64 @@ class YearTransitionIntegrationTest {
         }
     }
 
+    // 새해 1월에도 작년의 완료 칸을 합산하며 12월 마감과 같은 트랜잭션으로 전환한다. (SCH-API-002, SCH-API-003)
+    @Test
+    void advancesReadySubtopicOnJanuaryFirst() {
+        prepareDecemberAtQuizLimit();
+        jdbc.update("""
+                INSERT INTO tbl_subtopic (subtopic_id, source_id, subtopic_title, sort_no, note_prepared_at)
+                VALUES (9822, 9801, '다음 장', 2, CURRENT_TIMESTAMP)
+                """);
+
+        advanceYear(2);
+
+        assertGameDate(3, 1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_subject_progress p
+                JOIN tbl_chapter_unlock u ON u.progress_id = p.progress_id
+                    AND u.subtopic_id = p.current_subtopic_id
+                WHERE p.progress_id = 9911 AND p.current_subtopic_id = 9822
+                """, Integer.class)).isOne();
+    }
+
+    @Test
+    void waitsInJanuaryAfterCompletingLastSubject() {
+        prepareDecemberAtQuizLimit();
+        jdbc.update("UPDATE tbl_member_material SET quota_locked = TRUE WHERE material_id IN (9902, 9906)");
+
+        advanceYear(2);
+
+        assertGameDate(3, 1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_month_plan
+                WHERE daughter_id = ? AND game_year = 3 AND game_month = 1
+                  AND plan_state = 'WAITING_FOR_SUBTOPIC'
+                """, Integer.class, GAME_ID)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_subject_progress
+                WHERE progress_id = 9911 AND completed_at IS NOT NULL
+                """, Integer.class)).isOne();
+    }
+
+    private void prepareDecemberAtQuizLimit() {
+        prepareCompletedDecember(2, "RAISING", "SKIPPED");
+        jdbc.update("""
+                INSERT INTO tbl_month_plan (month_plan_id, daughter_id, game_year, game_month, plan_state)
+                VALUES (7201, ?, 2, 11, 'COMPLETED')
+                """, GAME_ID);
+        jdbc.update("""
+                INSERT INTO tbl_action_slot (slot_id, month_plan_id, slot_no, activity_type,
+                                             progress_id, subtopic_id, status_code)
+                SELECT 7300 + n, 7201, n, 'TIMED_OX', 9911, 9821, 'COMPLETED'
+                FROM generate_series(1, 3) AS slots(n)
+                """);
+        jdbc.update("INSERT INTO tbl_action_result (slot_id) VALUES (7301), (7302), (7303)");
+        jdbc.update("""
+                UPDATE tbl_action_slot SET activity_type = 'MULTIPLE_CHOICE', progress_id = 9911, subtopic_id = 9821
+                WHERE month_plan_id = ?
+                """, PLAN_ID);
+    }
+
     private void prepareCompletedDecember(
             int year, String lifecycleState, String festivalState) {
 

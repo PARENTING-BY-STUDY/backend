@@ -27,6 +27,7 @@ import com.parentingbystudy.backend.relationship.entity.EmotionAssessment;
 import com.parentingbystudy.backend.relationship.entity.EmotionCode;
 import com.parentingbystudy.backend.relationship.repository.EmotionAssessmentRepository;
 import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
+import com.parentingbystudy.backend.schedule.service.ScheduleSubtopicUsageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -42,6 +43,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class DaughterMainService {
+
+    private final ScheduleSubtopicUsageService subtopicUsageService;
 
     private static final int FESTIVAL_MONTH = 10;
     private static final int ADVANCE_SLOT_COUNT = 3;
@@ -80,6 +83,8 @@ public class DaughterMainService {
         List<Subject> subjects = rows.stream()
                 .map(row -> toSubject(row, documents.get(Long.toString(row.documentId()))))
                 .toList();
+        boolean waitingForNextSubtopic = waiting && rows.stream()
+                .anyMatch(row -> isWaitingForNextSubtopic(gameId, row, documents.get(Long.toString(row.documentId()))));
         List<ResumeCandidate> candidates = waiting
                 ? rows.stream()
                 .filter(row -> isResumeCandidate(row, documents.get(Long.toString(row.documentId()))))
@@ -97,7 +102,8 @@ public class DaughterMainService {
                 new Stats(daughter.getAffection(), daughter.getKnowledge(), daughter.getLogic(),
                         daughter.getAgility(), daughter.getSensitivity(), daughter.getStress()),
                 member.getGoldBalance(), emotion, member.isSubtopicAutoEnabled() ? "AUTO" : "SELF",
-                getSchedule(daughter.getCurrentGameMonth(), monthPlan), waiting, candidates, subjects,
+                getSchedule(daughter.getCurrentGameMonth(), monthPlan), waiting, waitingForNextSubtopic,
+                candidates, subjects,
                 daughter.getLifecycleState() == DaughterLifecycleState.RUNAWAY, ending);
     }
 
@@ -130,6 +136,17 @@ public class DaughterMainService {
         return new Subject(document.documentId(), document.status(),
                 new Progress(toId(row.currentSubtopicId()), row.completed(), row.total(),
                         advanceEligible, learnable && row.nextAvailable()));
+    }
+
+    // 첫 소주제 재개 후보와 구분해 6칸 전환이 보류된 과목을 확인한다. (SCH-API-002)
+    private boolean isWaitingForNextSubtopic(long gameId, SubjectRow row, Document document) {
+        if (document.locked() || document.status() == Status.FAILED || row.subjectCompleted()
+                || row.progressId() == null || row.currentSubtopicId() == null) {
+            return false;
+        }
+        // 자료 생성 중에는 다음 장이 아직 등록되지 않았을 수 있다.
+        return (document.status() != Status.READY || row.nextUnprepared())
+                && subtopicUsageService.hasReachedQuizSlotLimit(gameId, row.progressId(), row.currentSubtopicId());
     }
 
     // DOC-API-014의 직접 재개 조건에 맞춰 아직 학습하지 않은 과목의 첫 소주제만 후보로 제공한다.

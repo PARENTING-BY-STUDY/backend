@@ -54,6 +54,22 @@ public class SubtopicEntryRepository {
                 (Boolean) row[3], (Boolean) row[4]));
     }
 
+    // 중간 장이 준비 중이어도 그 장을 건너뛰어 더 뒤의 장을 공개할 수 없다. (SCH-API-002)
+    public boolean isImmediateSuccessor(long currentId, long nextId) {
+        return !entityManager.createNativeQuery("""
+                SELECT 1 FROM tbl_subtopic current_topic
+                WHERE current_topic.subtopic_id = :currentId
+                  AND :nextId = (
+                      SELECT s.subtopic_id FROM tbl_subtopic s
+                      WHERE s.source_id = current_topic.source_id AND s.sort_no > current_topic.sort_no
+                      ORDER BY s.sort_no LIMIT 1
+                  )
+                """)
+                .setParameter("currentId", currentId)
+                .setParameter("nextId", nextId)
+                .getResultList().isEmpty();
+    }
+
     public Optional<Long> findMonthPlanId(long gameId, short year, short month) {
         var rows = entityManager.createNativeQuery("""
                 SELECT month_plan_id FROM tbl_month_plan
@@ -97,6 +113,24 @@ public class SubtopicEntryRepository {
                 .setParameter("progressId", progressId)
                 .setParameter("subtopicId", subtopicId)
                 .executeUpdate() == 1;
+    }
+
+    // 마지막 장과 현재 진도가 모두 일치할 때만 최초 완료 시각을 기록한다. (SCH-API-002)
+    public void completeIfLast(long progressId, long currentId) {
+        entityManager.createNativeQuery("""
+                UPDATE tbl_subject_progress p
+                SET completed_at = CURRENT_TIMESTAMP
+                FROM tbl_subtopic current_topic
+                WHERE p.progress_id = :progressId AND p.current_subtopic_id = :currentId
+                  AND p.completed_at IS NULL AND current_topic.subtopic_id = p.current_subtopic_id
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tbl_subtopic later
+                      WHERE later.source_id = current_topic.source_id AND later.sort_no > current_topic.sort_no
+                  )
+                """)
+                .setParameter("progressId", progressId)
+                .setParameter("currentId", currentId)
+                .executeUpdate();
     }
 
     public void selectSubtopic(long progressId, long subtopicId) {

@@ -11,6 +11,7 @@ import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
@@ -32,6 +33,43 @@ public class SubtopicEntryService {
         return idempotency.execute(memberId, key, gameId, subtopicId, resume,
                 () -> requireOwnership(memberId, gameId),
                 () -> openChapter(memberId, gameId, subtopicId, resume));
+    }
+
+    // 월 전환에서만 호출한다. 일반 진입과 달리 바로 다음 장을 행동칸 소모 없이 공개한다. (SCH-API-002, DOC-API-014)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean advanceAfterQuizLimit(long memberId, long progressId, long currentId, long nextId) {
+        Target target = repository.lockTarget(memberId, nextId).orElse(null);
+        if (target == null || target.progressId() != progressId || target.completed()
+                || !target.prepared() || target.currentId() == null || target.currentId() != currentId
+                || !repository.isImmediateSuccessor(currentId, nextId)) {
+            return false;
+        }
+
+        // 공개 기록이 이미 있어도 최초 공개 시각과 보상을 보존하고 진도만 이동한다.
+        repository.unlock(progressId, nextId);
+        repository.selectSubtopic(progressId, nextId);
+        return true;
+    }
+
+    // 완료된 과목도 마지막 진도와 이전 장의 공개·보상 이력을 유지한다. (SCH-API-002)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeLastSubtopic(long memberId, long progressId, long currentId) {
+        Target target = repository.lockTarget(memberId, currentId).orElse(null);
+        if (target != null && target.progressId() == progressId && target.prepared()
+                && !target.completed() && target.currentId() != null && target.currentId() == currentId) {
+            repository.completeIfLast(progressId, currentId);
+        }
+    }
+
+    // 월간 대기를 잠근 일정 서비스에서만 사용한다. 직접 재개와 같은 공개 조건을 적용한다. (SCH-API-002)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean resumeAutomatically(long memberId, long firstId) {
+        Target target = repository.lockTarget(memberId, firstId).orElse(null);
+        if (target == null || !target.prepared() || !isResumeCandidate(target, firstId)) {
+            return false;
+        }
+        unlockAndSelect(target, firstId);
+        return true;
     }
 
     private void requireOwnership(long memberId, long gameId) {
@@ -70,13 +108,18 @@ public class SubtopicEntryService {
 
         // DOC-005에서 공개와 진도 변경은 하나의 작업이다. 어느 쪽이 실패해도 대기 해제까지 롤백한다.
         // 대기 중 일반 진입으로 이미 연 장에서 재개할 수도 있어 진도 갱신은 최초 공개 여부와 독립적으로 처리한다.
-        boolean newlyAdded = repository.unlock(target.progressId(), subtopicId);
-        if (target.currentId() == null || target.currentId() != subtopicId) {
-            repository.selectSubtopic(target.progressId(), subtopicId);
-        }
+        boolean newlyAdded = unlockAndSelect(target, subtopicId);
 
         // ERD 28에는 별도 장 번호가 없다. 한 소주제에 한 장이므로 소주제 번호를 장 번호로 반환한다.
         return new SubtopicEntryResponse(responseId, responseId, newlyAdded, resume);
+    }
+
+    private boolean unlockAndSelect(Target target, long subtopicId) {
+        boolean added = repository.unlock(target.progressId(), subtopicId);
+        if (target.currentId() == null || target.currentId() != subtopicId) {
+            repository.selectSubtopic(target.progressId(), subtopicId);
+        }
+        return added;
     }
 
     private Optional<MonthPlan> lockWaitingPlan(long memberId, long gameId) {

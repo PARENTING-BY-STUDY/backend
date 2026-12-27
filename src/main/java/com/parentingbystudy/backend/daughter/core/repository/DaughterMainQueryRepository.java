@@ -63,9 +63,8 @@ public class DaughterMainQueryRepository {
                         WHERE u.progress_id = p.progress_id) AS completed_count,
                        (SELECT COUNT(*) FROM tbl_subtopic t
                         WHERE t.source_id = m.source_id) AS total_count,
-                       EXISTS (SELECT 1 FROM tbl_subtopic t
-                               WHERE t.source_id = m.source_id
-                                 AND t.sort_no > current_topic.sort_no) AS next_available,
+                       next_topic.subtopic_id IS NOT NULL AS next_available,
+                       next_topic.subtopic_id IS NOT NULL AND next_topic.note_prepared_at IS NULL AS next_unprepared,
                        EXISTS (SELECT 1 FROM tbl_action_slot s
                                WHERE s.progress_id = p.progress_id
                                  AND s.status_code <> 'NOT_STARTED') AS studied,
@@ -97,6 +96,13 @@ public class DaughterMainQueryRepository {
                     ON current_topic.subtopic_id = p.current_subtopic_id
                    AND current_topic.source_id = m.source_id
                 LEFT JOIN LATERAL (
+                    SELECT t.subtopic_id, t.note_prepared_at
+                    FROM tbl_subtopic t
+                    WHERE t.source_id = m.source_id AND t.sort_no > current_topic.sort_no
+                    ORDER BY t.sort_no, t.subtopic_id
+                    LIMIT 1
+                ) next_topic ON TRUE
+                LEFT JOIN LATERAL (
                     SELECT t.subtopic_id, t.subtopic_title, t.note_prepared_at
                     FROM tbl_subtopic t
                     WHERE t.source_id = m.source_id
@@ -119,6 +125,7 @@ public class DaughterMainQueryRepository {
                         rs.getInt("completed_count"),
                         rs.getInt("total_count"),
                         rs.getBoolean("next_available"),
+                        rs.getBoolean("next_unprepared"),
                         rs.getBoolean("studied"),
                         rs.getInt("completed_slots"),
                         rs.getBoolean("passed_quiz")))
@@ -150,7 +157,7 @@ public class DaughterMainQueryRepository {
     public record SubjectRow(long documentId, Long progressId, Long currentSubtopicId,
                              boolean subjectCompleted, Long firstSubtopicId, String firstSubtopicTitle,
                              boolean firstPrepared, int completed, int total, boolean nextAvailable,
-                             boolean studied, int completedSlots, boolean passedQuiz) {
+                             boolean nextUnprepared, boolean studied, int completedSlots, boolean passedQuiz) {
     }
 
     public record EndingRow(long endingId, String job, String grade) {

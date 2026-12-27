@@ -41,6 +41,11 @@ public class ScheduleSubtopicUsageService {
         List<QuizSlotUsage> usages =
                 scheduleActionSlotRepository.findCompletedQuizUsage(daughterId);
 
+        // 강제 전환할 이력이 없는 달에는 회원의 과목과 진도 행을 잠그지 않는다. (SCH-API-002)
+        if (usages.stream().noneMatch(usage -> usage.getCompletedSlotCount() >= QUIZ_SLOT_LIMIT)) {
+            return List.of();
+        }
+
         return scheduleSubjectProgressRepository
                 .findCurrentSubjectsForUpdate(memberId)
                 .stream()

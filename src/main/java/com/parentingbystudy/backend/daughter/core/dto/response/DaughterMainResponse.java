@@ -19,6 +19,7 @@ public record DaughterMainResponse(
         String subtopicAdvanceMode,
         Schedule schedule,
         boolean waitingForSubtopic,
+        boolean waitingForNextSubtopic,
         List<ResumeCandidate> resumeCandidates,
         List<Subject> subjects,
         boolean runaway,

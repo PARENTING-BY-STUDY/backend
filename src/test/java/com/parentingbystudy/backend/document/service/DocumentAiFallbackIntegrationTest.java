@@ -234,6 +234,54 @@ class DocumentAiFallbackIntegrationTest {
         assertTrue(attempts.findById(id).orElseThrow().getFailureReason().contains("노트"));
     }
 
+    // 콜백·누락 재확인이 공유하는 최종 결과 처리에서만 대기 해제를 판단한다. (AI-API-006, SCH-API-002)
+    @ParameterizedTest
+    @CsvSource({"true, PLANNING, 1", "false, WAITING_FOR_SUBTOPIC, 0"})
+    void resumesOnlyAutomaticWaitingGameAfterValidatedResult(boolean auto, String state, int unlocks) {
+        var topic = addTopic(1);
+        addCards(topic, 3);
+        long member = jdbc.queryForObject("""
+                INSERT INTO tbl_member (nickname, terms_agreed_at, privacy_agreed_at,
+                                        free_hint_next_reset_at, subtopic_auto_enabled)
+                VALUES (?, now(), now(), now(), ?) RETURNING member_id
+                """, Long.class, "학습" + UUID.randomUUID().toString().substring(0, 8), auto);
+        long game = jdbc.queryForObject("""
+                INSERT INTO tbl_daughter (member_id, daughter_name, birth_month, birth_day, lifecycle_state)
+                VALUES (?, '하나', 1, 1, 'RAISING') RETURNING daughter_id
+                """, Long.class, member);
+        long material = jdbc.queryForObject("""
+                INSERT INTO tbl_member_material (member_id, source_id, material_name)
+                VALUES (?, ?, '과학') RETURNING material_id
+                """, Long.class, member, source.getSourceId());
+        long progress = jdbc.queryForObject("""
+                INSERT INTO tbl_subject_progress (material_id) VALUES (?) RETURNING progress_id
+                """, Long.class, material);
+        jdbc.update("""
+                INSERT INTO tbl_month_plan (daughter_id, game_year, game_month, plan_state)
+                VALUES (?, 1, 1, 'WAITING_FOR_SUBTOPIC')
+                """, game);
+
+        long attempt = startGeneration();
+        assertEquals("WAITING_FOR_SUBTOPIC", planState(game));
+        assertEquals(Optional.of(COMPLETED), service.applyResult(attempt));
+        assertTrue(service.applyResult(attempt).isEmpty());
+
+        assertEquals(state, planState(game));
+        assertEquals(unlocks, jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_chapter_unlock WHERE progress_id = ? AND subtopic_id = ?
+                """, Integer.class, progress, topic.id()).intValue());
+        assertEquals(auto ? Long.valueOf(topic.id()) : null, jdbc.queryForObject("""
+                SELECT current_subtopic_id FROM tbl_subject_progress WHERE progress_id = ?
+                """, Long.class, progress));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_action_slot WHERE progress_id = ?
+                """, Integer.class, progress).intValue());
+    }
+
+    private String planState(long game) {
+        return jdbc.queryForObject("SELECT plan_state FROM tbl_month_plan WHERE daughter_id = ?", String.class, game);
+    }
+
     private long startGeneration() {
         for (int i = 0; i < 3; i++) {
             long id = latest().getSourceAttemptId();
