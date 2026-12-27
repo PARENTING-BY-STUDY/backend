@@ -5,6 +5,7 @@ import com.parentingbystudy.backend.festival.content.entity.FestivalQuestion;
 import com.parentingbystudy.backend.festival.core.entity.Festival;
 import com.parentingbystudy.backend.festival.play.entity.FestivalPlay;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -36,6 +37,35 @@ public record WordPuzzleMatch(
                 || countCorrect(opponentEntrantId) >= CORRECT_TO_WIN;
     }
 
+    // 경기가 끝났는지 확인 (먼저 2문제를 맞혔거나 3문제를 모두 풂)
+    boolean isFinished() {
+        return hasWinner() || currentQuestion().isEmpty();
+    }
+
+    // 딸이 이겼는지 확인 (점수가 같으면 딸 승리)
+    boolean daughterWins() {
+        return daughterScore() >= opponentScore();
+    }
+
+    // 딸의 점수
+    int daughterScore() {
+        return score(daughterEntrantId);
+    }
+
+    // 상대의 점수
+    int opponentScore() {
+        return score(opponentEntrantId);
+    }
+
+    // 방금 저장한 딸과 상대의 기록을 더한 경기 정보 반환
+    WordPuzzleMatch withPlays(FestivalPlay daughterPlay, FestivalPlay opponentPlay) {
+        List<FestivalPlay> updatedPlays = new ArrayList<>(plays);
+        updatedPlays.add(daughterPlay);
+        updatedPlays.add(opponentPlay);
+        return new WordPuzzleMatch(
+                festival, match, daughterEntrantId, opponentEntrantId, questions, updatedPlays);
+    }
+
     // 참가자의 정답 수
     private long countCorrect(long entrantId) {
         return plays.stream()
@@ -45,8 +75,16 @@ public record WordPuzzleMatch(
     }
 
     // 딸이 답한 문제인지 확인
-    private boolean isAnswered(long questionId) {
+    boolean isAnswered(long questionId) {
         return plays.stream().anyMatch(play ->
                 play.getEntrantId() == daughterEntrantId && play.getFestivalQuestionId() == questionId);
+    }
+
+    // 참가자의 점수 합계 (정답 +1, 오답 -1)
+    private int score(long entrantId) {
+        return plays.stream()
+                .filter(play -> play.getEntrantId() == entrantId)
+                .mapToInt(play -> play.getScoreDelta())
+                .sum();
     }
 }
