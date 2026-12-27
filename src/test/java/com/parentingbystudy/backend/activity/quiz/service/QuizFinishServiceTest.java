@@ -88,6 +88,10 @@ class QuizFinishServiceTest {
         when(plan.getPlanState()).thenReturn(MonthPlanState.IN_PROGRESS);
         when(resultRepository.findById(3L)).thenReturn(Optional.empty());
         when(finishRepository.findFinalQuestions(3L)).thenReturn(questions);
+        if (questions.stream().anyMatch(question -> Boolean.TRUE.equals(question.correct()))) {
+            when(slot.getStartEmotionId()).thenReturn(5L);
+            when(finishRepository.creditGold(eq(1L), anyInt())).thenReturn(1);
+        }
     }
 
     private void prepareStats(int agility) {
@@ -114,6 +118,7 @@ class QuizFinishServiceTest {
 
         assertThat(result.getAgilityDelta()).isEqualTo((short) 1);
         assertThat(result.getStressDelta()).isEqualTo((short) 10);
+        assertThat(result.getGoldEarned()).isEqualTo(67);
         assertThat(result.isPerfectBonusAwarded()).isFalse();
         verify(daughterService).setGrowthStats(1L, 2L, 10, 20, 31, null);
         verify(slot).completeQuiz();
@@ -164,6 +169,8 @@ class QuizFinishServiceTest {
 
         assertThat(result.getStressDelta()).isZero();
         assertThat(result.getSensitivityDelta()).isZero();
+        assertThat(result.getGoldEarned()).isZero();
+        verify(finishRepository, never()).creditGold(anyLong(), anyInt());
         assertThat(result.getKnowledgeDelta()).isZero();
         assertThat(result.getLogicDelta()).isZero();
         verify(slot).completeQuiz();
@@ -190,7 +197,7 @@ class QuizFinishServiceTest {
     void 완료된_행동칸은_기존_결과만_반환한다() {
         ActionResult saved = ActionResult.createQuizResult(
                 3L, (short) 0, (short) 0, (short) 3,
-                (short) 0, (short) -15, true, NOW);
+                (short) 0, (short) -15, true, 100, NOW);
         when(slot.getActivityType()).thenReturn(ActivityType.TIMED_OX);
         when(slot.getStatus()).thenReturn(ActionSlotStatus.COMPLETED);
         when(resultRepository.findById(3L)).thenReturn(Optional.of(saved));
@@ -204,6 +211,22 @@ class QuizFinishServiceTest {
     }
 
     // 마지막 달에 마지막 문항까지 확정된 O/X 행동칸을 준비한다. (ACT-API-007)
+    // 2/3 정답은 67G이며 시작 시 우울이면 33.5G를 다시 반올림한다. (ACT-API-008)
+    @Test
+    void 시작할_때_우울하면_반올림한_금액을_절반으로_줄여_다시_반올림한다() {
+        prepareActiveQuiz(ActivityType.MULTIPLE_CHOICE, List.of(
+                submitted(1, true, -5),
+                submitted(2, false, 20),
+                submitted(3, true, -5)));
+        prepareStats(30);
+        when(finishRepository.wasDepressed(2L, 5L)).thenReturn(true);
+
+        ActionResult result = service.finishObjective(1L, 2L, 3L, NOW);
+
+        assertThat(result.getGoldEarned()).isEqualTo(34);
+        verify(finishRepository).creditGold(1L, 34);
+    }
+
     private void prepareFinalDecember(int stress) {
         prepareActiveQuiz(ActivityType.TIMED_OX, List.of(
                 submitted(1, true, -5),
@@ -230,6 +253,7 @@ class QuizFinishServiceTest {
 
         assertThat(result.getAgilityDelta()).isEqualTo((short) 1);
         assertThat(result.getStressDelta()).isEqualTo((short) 10);
+        assertThat(result.getGoldEarned()).isEqualTo(67);
 
         // 마지막 행동칸의 성장과 저장 결과가 엔딩 판정에 포함돼야 한다. (END-API-001)
         var order = inOrder(daughterService, slot, resultRepository, endingService);
