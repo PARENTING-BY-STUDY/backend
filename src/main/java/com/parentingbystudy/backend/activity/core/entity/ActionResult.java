@@ -55,4 +55,19 @@ public class ActionResult {
         this.affectionDelta = affectionDelta;
         this.appliedAt = appliedAt;
     }
+
+    // 문항별로 이미 반영한 스트레스와 감수성도 실제 변화량만 기록한다. (ACT-API-007)
+    public static ActionResult createQuizResult(
+            Long slotId, short knowledgeDelta, short logicDelta,
+            short agilityDelta, short sensitivityDelta, short stressDelta,
+            boolean perfectBonusAwarded, Instant appliedAt) {
+
+        ActionResult result = new ActionResult(slotId, stressDelta, (short) 0, appliedAt);
+        result.knowledgeDelta = knowledgeDelta;
+        result.logicDelta = logicDelta;
+        result.agilityDelta = agilityDelta;
+        result.sensitivityDelta = sensitivityDelta;
+        result.perfectBonusAwarded = perfectBonusAwarded;
+        return result;
+    }
 }

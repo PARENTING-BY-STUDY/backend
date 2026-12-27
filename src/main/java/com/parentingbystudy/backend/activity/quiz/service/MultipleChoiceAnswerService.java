@@ -9,6 +9,8 @@ import com.parentingbystudy.backend.activity.quiz.dto.response.MultipleChoiceAns
 import com.parentingbystudy.backend.activity.quiz.repository.MultipleChoiceAnswerRepository;
 import com.parentingbystudy.backend.activity.quiz.repository.MultipleChoiceAnswerRepository.IssuedQuestion;
 import com.parentingbystudy.backend.activity.quiz.service.MultipleChoiceAnswerValidationService.ValidatedAnswer;
+import com.parentingbystudy.backend.daughter.core.entity.Daughter;
+import com.parentingbystudy.backend.relationship.service.RunawayJudgeService;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.DaughterStats;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.StatChangeResult;
@@ -42,6 +44,8 @@ public class MultipleChoiceAnswerService {
     private final IdempotencyService idempotencyService;
     private final ResourceAccessService resourceAccessService;
     private final Clock clock;
+    private final QuizFinishService quizFinishService;
+    private final RunawayJudgeService runawayJudgeService;
 
     /**
      * 답안 처리와 스탯 변경 및 멱등성 응답 저장을 동일 트랜잭션에서 수행한다.
@@ -83,14 +87,6 @@ public class MultipleChoiceAnswerService {
         ValidatedAnswer answer = validationService.validate(
                 memberId, gameId, attemptId, questionId, choiceId);
 
-        // 마지막 문항은 ACT-API-006·007 연동 후 보상과 행동칸 완료를 함께 처리한다.
-        // 연동 전 개발 단계에서 마지막 문항의 불완전한 처리로 데이터가 남는 것을 방지한다.
-        if (answer.nextQuestion() == null) {
-            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR,
-                    "퀴즈 종료 및 성장 보상 처리 연동이 필요합니다.",
-                    List.of());
-        }
-
         int requestedStressDelta = answer.correct()
                 ? CORRECT_STRESS_DELTA
                 : INCORRECT_STRESS_DELTA;
@@ -116,8 +112,23 @@ public class MultipleChoiceAnswerService {
                     ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
 
-        NextQuestion nextQuestion = openNextQuestion(
-                attemptId, answer.nextQuestion(), now);
+        // 답안을 저장한 뒤 마지막 문항과 중간 가출을 구분한다. (ACT-API-004, ACT-API-007)
+        boolean completed = answer.nextQuestion() == null;
+        NextQuestion nextQuestion = null;
+
+        if (completed) {
+            quizFinishService.finishObjective(memberId, gameId, attemptId, now);
+        } else if (result.stress() == Daughter.MAX_STRESS) {
+            // 중간 가출 시 다음 문항을 공개하거나 부분 보상을 지급하지 않는다. (REL-API-004)
+            var daughter = daughterService.getDaughterForUpdate(memberId, gameId);
+            var judgment = runawayJudgeService.judgeAfterStressChange(
+                    gameId, daughter.year(), daughter.month(), attemptId);
+
+            // 마지막 달에 엔딩이 필요하면 현재 답안과 스트레스만 확정한다. (ACT-API-004, END-API-001)
+            quizFinishService.handleInterruption(memberId, gameId, judgment.outcome());
+        } else {
+            nextQuestion = openNextQuestion(attemptId, answer.nextQuestion(), now);
+        }
 
         DaughterStats daughterStats =
                 daughterService.getStatsForUpdate(memberId, gameId);
@@ -138,7 +149,7 @@ public class MultipleChoiceAnswerService {
                 result.stressDelta(),
                 false,
                 stats,
-                false,
+                completed,
                 nextQuestion
         );
     }

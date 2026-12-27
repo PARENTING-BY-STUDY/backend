@@ -9,6 +9,7 @@ import com.parentingbystudy.backend.activity.quiz.dto.response.ActivitySlotDetai
 import com.parentingbystudy.backend.activity.quiz.dto.response.ActivitySlotDetailResponse.Result;
 import com.parentingbystudy.backend.activity.quiz.dto.response.QuizStartResponse.Choice;
 import com.parentingbystudy.backend.activity.quiz.dto.response.QuizStartResponse.Question;
+import com.parentingbystudy.backend.activity.quiz.repository.QuizFinishRepository;
 import com.parentingbystudy.backend.activity.quiz.entity.SlotQuestion;
 import com.parentingbystudy.backend.activity.quiz.repository.QuizSubjectRepository;
 import com.parentingbystudy.backend.activity.quiz.repository.SlotOptionRepository;
@@ -42,6 +43,7 @@ public class ActivitySlotDetailService {
     private final QuizSubjectRepository quizSubjectRepository;
     private final DocumentProcessingStatusService documentProcessingStatusService;
     private final MonthPlanRepository monthPlanRepository;
+    private final QuizFinishRepository quizFinishRepository;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -51,7 +53,7 @@ public class ActivitySlotDetailService {
 
         return switch (slot.getStatus()) {
             case NOT_STARTED -> toNotStartedResponse(slot);
-            case IN_PROGRESS -> toInProgressResponse(memberId, slot);
+            case IN_PROGRESS -> toInProgressResponse(memberId, gameId, slot);
             case COMPLETED -> toCompletedResponse(slot);
         };
     }
@@ -76,11 +78,14 @@ public class ActivitySlotDetailService {
     }
 
     // 출제 순서에서 첫 미응답 문항을 찾고 최초 공개 시각을 유지한다. (ACT-API-011)
-    private ActivitySlotDetailResponse toInProgressResponse(long memberId, ActionSlot slot) {
+    private ActivitySlotDetailResponse toInProgressResponse(
+            long memberId, long gameId, ActionSlot slot) {
         var monthPlan = monthPlanRepository.findById(slot.getMonthPlanId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
 
-        if (monthPlan.getPlanState() == MonthPlanState.SKIPPED) {
+        // 가출로 중단된 월이나 엔딩으로 중단된 퀴즈는 저장된 답안 수만 보여 준다. (ACT-API-011)
+        if (monthPlan.getPlanState() == MonthPlanState.SKIPPED
+                || quizFinishRepository.hasEnded(gameId)) {
             List<SlotQuestion> savedQuestions =
                     slotQuestionRepository.findBySlotIdOrderByQuestionNoAsc(slot.getSlotId());
             Short initialStress = slot.getInitialStress();
