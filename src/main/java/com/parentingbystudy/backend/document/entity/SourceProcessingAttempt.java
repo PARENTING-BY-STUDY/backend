@@ -144,22 +144,21 @@ public class SourceProcessingAttempt {
         );
     }
 
-    // 대기 중인 색인·커리큘럼만 시작해 중복 실행을 막는다. (DOC-API-013)
+    // 대기 중인 작업만 시작해 중복 실행을 막는다. 원문 추출은 업로드 중에 끝나기에 제외한다.
     public void startProcessing() {
-        boolean startable = stageCode == SourceProcessingStage.INDEXING
-                || stageCode == SourceProcessingStage.CURRICULUM;
-        if (!startable || statusCode != SourceProcessingStatus.PENDING) {
-            throw new IllegalStateException("대기 중인 색인·커리큘럼 시도만 처리 중으로 전환할 수 있습니다.");
+        if (stageCode == SourceProcessingStage.TEXT_EXTRACTION || statusCode != SourceProcessingStatus.PENDING) {
+            throw new IllegalStateException("대기 중인 작업만 처리 중으로 전환할 수 있습니다.");
         }
 
         this.statusCode = SourceProcessingStatus.PROCESSING;
     }
 
-    // 커리큘럼 저장 성공을 기록한다. 반영 시각은 applyResult가 남긴다. (DOC-API-013)
+    // 개념 추출·커리큘럼 완료를 기록한다.
+    // 반영 시각은 applyResult가 남긴다. (AI-API-002, DOC-API-013)
     public void complete(Instant finishedAt) {
-        // 색인 완료는 AI 서버가 기록한다.
-        if (stageCode != SourceProcessingStage.CURRICULUM) {
-            throw new IllegalStateException("커리큘럼 작업만 완료 처리할 수 있습니다.");
+        // 색인·콘텐츠 생성 완료는 AI 서버가 기록한다.
+        if (stageCode != SourceProcessingStage.CONCEPT_EXTRACTION && stageCode != SourceProcessingStage.CURRICULUM) {
+            throw new IllegalStateException("개념 추출·커리큘럼 작업만 완료 처리할 수 있습니다.");
         }
         requireProcessing(finishedAt);
 
