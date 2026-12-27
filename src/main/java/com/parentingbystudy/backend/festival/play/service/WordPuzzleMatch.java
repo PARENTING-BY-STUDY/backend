@@ -20,6 +20,9 @@ public record WordPuzzleMatch(
         List<FestivalQuestion> questions,
         List<FestivalPlay> plays
 ) {
+    // 먼저 맞히면 이기는 정답 수
+    private static final int CORRECT_TO_WIN = 2;
+
     // 딸이 아직 답하지 않은 첫 문제
     Optional<FestivalQuestion> currentQuestion() {
         return questions.stream()
@@ -27,6 +30,21 @@ public record WordPuzzleMatch(
                 .findFirst();
     }
 
+    // 딸이나 상대가 먼저 2문제를 맞혔는지 확인
+    boolean hasWinner() {
+        return countCorrect(daughterEntrantId) >= CORRECT_TO_WIN
+                || countCorrect(opponentEntrantId) >= CORRECT_TO_WIN;
+    }
+
+    // 참가자의 정답 수
+    private long countCorrect(long entrantId) {
+        return plays.stream()
+                .filter(play -> play.getEntrantId() == entrantId)
+                .filter(play -> play.isCorrectAnswer())
+                .count();
+    }
+
+    // 딸이 답한 문제인지 확인
     private boolean isAnswered(long questionId) {
         return plays.stream().anyMatch(play ->
                 play.getEntrantId() == daughterEntrantId && play.getFestivalQuestionId() == questionId);
