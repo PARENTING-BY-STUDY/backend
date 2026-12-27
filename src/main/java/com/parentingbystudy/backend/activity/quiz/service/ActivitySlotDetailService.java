@@ -25,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -45,6 +46,7 @@ public class ActivitySlotDetailService {
     private final MonthPlanRepository monthPlanRepository;
     private final QuizFinishRepository quizFinishRepository;
     private final Clock clock;
+    private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ActivitySlotDetailResponse findStoredDetail(
@@ -104,8 +106,11 @@ public class ActivitySlotDetailService {
         List<SlotQuestion> questions =
                 slotQuestionRepository.findBySlotIdOrderByQuestionNoAsc(slot.getSlotId());
 
+        ActivityType activityType = slot.getActivityType();
         SlotQuestion current = questions.stream()
-                .filter(question -> question.getAnswerState() == null)
+                .filter(question -> question.getAnswerState() == null
+                        || (activityType == ActivityType.WRITTEN_ANSWER
+                        && "RETRY_PENDING".equals(question.getAnswerState())))
                 .findFirst()
                 .filter(question -> question.getOpenedAt() != null)
                 .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
@@ -115,8 +120,8 @@ public class ActivitySlotDetailService {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
 
-        ActivityType activityType = slot.getActivityType();
         Question question = toQuestion(activityType, current);
+        var retryContext = restoreRetryContext(current);
         Integer remainingTimeSec = activityType == ActivityType.TIMED_OX
                 ? remainingTimeSeconds(current.getOpenedAt())
                 : null;
@@ -126,7 +131,27 @@ public class ActivitySlotDetailService {
                 slotId, slot.getStatus(), slotId, countAnsweredQuestions(questions),
                 false, initialStress.intValue(),
                 QuizStartService.isPerfectBonusEligible(activityType, initialStress),
-                question, remainingTimeSec, "NORMAL", null, null);
+                question, remainingTimeSec, retryContext == null ? "NORMAL" : "RETRY_REQUIRED",
+                retryContext, null);
+    }
+
+    // 재채점 대기 중인 문항에서 최초 답안과 요청 키만 복원한다. (ACT-API-011)
+    private ActivitySlotDetailResponse.RetryContext restoreRetryContext(SlotQuestion current) {
+        if (!"RETRY_PENDING".equals(current.getAnswerState())) {
+            return null;
+        }
+
+        String basis = current.getGradingBasis();
+        String answer = current.getWrittenAnswer();
+        if (basis == null || basis.isBlank() || answer == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        String key = objectMapper.readTree(basis).path("submissionRequestId").asString("");
+        if (key.isBlank()) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+        return new ActivitySlotDetailResponse.RetryContext(answer, key);
     }
 
     // 진행 중 문항을 반환하기 전에 연결 과목의 접근 권한과 준비 상태를 재검증한다. (ACT-API-011)
