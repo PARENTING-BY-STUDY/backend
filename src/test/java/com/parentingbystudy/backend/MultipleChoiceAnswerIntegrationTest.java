@@ -10,6 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.jwt.secret=act004-multiple-choice-test-secret-32bytes")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
-@Sql("/act004-answer-data.sql")
+@Sql(scripts = "/act004-answer-data.sql", config = @SqlConfig(encoding = "UTF-8"))
 class MultipleChoiceAnswerIntegrationTest {
 
     private static final long MEMBER_ID = 4101L;
@@ -48,6 +49,136 @@ class MultipleChoiceAnswerIntegrationTest {
 
     @Autowired
     private ObjectMapper mapper;
+
+    @Test
+    void endsOnFirstMultipleChoiceMistakeInFinalDecember() throws Exception {
+        QuizEndingTestData.prepare(jdbc, 180);
+        String token = sessions.issue(MEMBER_ID);
+
+        // 첫 문항의 두 번째 보기는 오답이다. 엔딩 후 다음 문항을 열지 않는다. (ACT-API-004)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, FIRST_QUESTION_ID,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49512\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(false))
+                .andExpect(jsonPath("$.completed").value(false))
+                .andExpect(jsonPath("$.stats.stress").value(200))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist());
+
+        QuizEndingTestData.assertInterrupted(jdbc, FIRST_QUESTION_ID);
+    }
+
+    @Test
+    void endsOnceAfterAllSlotsInFinalDecember() throws Exception {
+        QuizEndingTestData.prepare(jdbc, 50);
+
+        // 앞의 두 휴식 칸을 완료하고 퀴즈가 마지막 칸인 상황을 만든다. (END-API-001)
+        jdbc.update("DELETE FROM tbl_action_slot WHERE slot_id IN (4803, 4804)");
+        jdbc.update("UPDATE tbl_action_slot SET slot_no = 3 WHERE slot_id = ?", ATTEMPT_ID);
+        jdbc.update("""
+                INSERT INTO tbl_action_slot (
+                    slot_id, month_plan_id, slot_no, activity_type,
+                    status_code, initial_stress, start_emotion_id
+                ) VALUES
+                    (4803, 4701, 1, 'REST', 'COMPLETED', 50, 4211),
+                    (4804, 4701, 2, 'REST', 'COMPLETED', 50, 4211)
+                """);
+
+        String token = sessions.issue(MEMBER_ID);
+
+        mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4951L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49511\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4952L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49522\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_daughter_ending WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isZero();
+
+        // 마지막 답안을 같은 키로 재전송해도 엔딩과 보상은 한 번만 기록한다.
+        String lastKey = UUID.randomUUID().toString();
+        for (int request = 0; request < 2; request++) {
+            mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4953L,
+                            lastKey, "{\"choiceId\":\"49533\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.completed").value(true))
+                    .andExpect(jsonPath("$.stats.stress").value(20))
+                    .andExpect(jsonPath("$.nextQuestion").doesNotExist());
+        }
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_slot
+                WHERE month_plan_id = 4701 AND status_code = 'COMPLETED'
+                """, Integer.class)).isEqualTo(3);
+
+        // 마지막 행동칸의 기본 성장과 만점 보너스까지 저장한다. (ACT-006, ACT-007)
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_result WHERE slot_id = ?
+                  AND knowledge_delta = 1 AND logic_delta = 2 AND agility_delta = 1
+                  AND stress_delta = -30 AND perfect_bonus_awarded = TRUE
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_daughter
+                WHERE daughter_id = ? AND lifecycle_state = 'ENDED'
+                  AND current_game_year = 6 AND current_game_month = 12
+                  AND stress = 20
+                """, Integer.class, GAME_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_daughter_ending WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_runaway WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isZero();
+    }
+
+    @Test
+    void finishesMultipleChoiceIncludingLastCorrectAnswer() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        // 마지막 답안의 SQL 갱신도 종료 시 정답 수에 포함돼야 한다. (ACT-API-004, ACT-API-007)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4951L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49511\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4952L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49522\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4953L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49533\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andExpect(jsonPath("$.stats.stress").value(20));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_result
+                WHERE slot_id = ?
+                  AND knowledge_delta = 1
+                  AND logic_delta = 2
+                  AND agility_delta = 1
+                  AND stress_delta = -30
+                  AND perfect_bonus_awarded = TRUE
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT status_code FROM tbl_action_slot WHERE slot_id = ?
+                """, String.class, ATTEMPT_ID)).isEqualTo("COMPLETED");
+    }
 
     @Test
     void submitsFirstCorrectAnswerAndOpensNextQuestion() throws Exception {

@@ -1,25 +1,38 @@
 package com.parentingbystudy.backend;
 
+import com.parentingbystudy.backend.activity.quiz.controller.QuizAnswerController;
 import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
 import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerPreparationService;
 import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerResultService;
 import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerService;
 import com.parentingbystudy.backend.activity.quiz.service.EssayGradingRecoveryService;
+import com.parentingbystudy.backend.activity.quiz.service.QuizFinishService;
+import com.parentingbystudy.backend.auth.service.SessionService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.global.security.MemberPrincipal;
 import com.parentingbystudy.backend.integration.ai.client.EssayGradingClient;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingRequest;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
@@ -30,9 +43,14 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "app.jwt.secret=act005-essay-integration-test-secret-32bytes")
+@AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 @Sql({"/act004-answer-data.sql", "/act005-answer-data.sql"})
 class EssaySubmissionIntegrationTest {
@@ -67,6 +85,219 @@ class EssaySubmissionIntegrationTest {
     // DB와 트랜잭션은 실제로 사용하고 AI 서버 응답만 대체한다.
     @MockitoBean
     private EssayGradingClient ai;
+
+    @Autowired
+    private QuizAnswerController controller;
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private SessionService sessions;
+
+    // 실제 인증 필터와 공통 예외 처리기를 거쳐 응답 계약을 확인한다. (ACT-API-005)
+    private MockHttpServletRequestBuilder essayRequest(String token, UUID key, String body) {
+        return post("/v1/games/{gameId}/quiz-attempts/{attemptId}/questions/{questionId}/answers",
+                GAME, SLOT, QUESTION)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header("Idempotency-Key", key.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+    }
+
+    @Test
+    void returns400ForNonStringEssayBeforeGrading() throws Exception {
+        mvc.perform(essayRequest(sessions.issue(MEMBER), UUID.randomUUID(), "{\"answer\":true}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode").value("ANSWER_INVALID"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("answer"));
+
+        assertThat(state()).isNull();
+        assertThat(resultCount()).isZero();
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void returns503ThenAcceptsSameHttpRequestAndReplaysSuccess() throws Exception {
+        String token = sessions.issue(MEMBER);
+        UUID key = UUID.randomUUID();
+        String body = mapper.createObjectNode().put("answer", ANSWER).toString();
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
+                .thenReturn(new EssayGradingResponse(Long.toString(QUESTION), true, "고유 식별을 설명함"));
+
+        mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.businessCode").value("AI_SERVICE_UNAVAILABLE"));
+        assertThat(state()).isEqualTo("RETRY_PENDING");
+        assertThat(resultCount()).isZero();
+
+        // 503은 성공 응답으로 저장되지 않아 같은 키와 본문으로 재시도할 수 있다.
+        var success = mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questionId").value(Long.toString(QUESTION)))
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.stressDelta").value(-15))
+                .andExpect(jsonPath("$.stats.stress").value(35))
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.nextQuestion").hasJsonPath())
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andExpect(jsonPath("$.gradingStatus").doesNotHaveJsonPath())
+                .andReturn().getResponse();
+
+        var replay = mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse();
+        assertThat(mapper.readTree(replay.getContentAsByteArray()))
+                .isEqualTo(mapper.readTree(success.getContentAsByteArray()));
+        assertThat(resultCount()).isOne();
+        verify(ai, times(2)).grade(any(EssayGradingRequest.class));
+    }
+
+    @Test
+    void returns200WithExplicitNullWhenAiCannotGrade() throws Exception {
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.AI_INPUT_UNPROCESSABLE));
+        String body = mapper.createObjectNode().put("answer", ANSWER).toString();
+
+        mvc.perform(essayRequest(sessions.issue(MEMBER), UUID.randomUUID(), body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gradingStatus").value("UNGRADABLE"))
+                .andExpect(jsonPath("$.correct").hasJsonPath())
+                .andExpect(jsonPath("$.correct").doesNotExist())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.stressDelta").value(0))
+                .andExpect(jsonPath("$.stats.stress").value(50));
+        assertThat(resultCount()).isOne();
+    }
+
+    @MockitoSpyBean
+    private QuizFinishService quizFinishService;
+
+    private ResponseEntity<JsonNode> answer(UUID key, String answer) {
+        return controller.submitAnswer(
+                new MemberPrincipal(MEMBER, "essay@example.com"),
+                GAME, SLOT, QUESTION, key.toString(),
+                mapper.createObjectNode().put("answer", answer));
+    }
+
+    private int resultCount() {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_action_result WHERE slot_id = ?",
+                Integer.class, SLOT);
+    }
+
+    // 같은 요청을 다시 보내도 행동칸 보상과 채점은 한 번만 처리한다. (ACT-API-005)
+    @Test
+    void completesCorrectEssayOnceAndReplaysResponse() {
+        UUID key = UUID.randomUUID();
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenReturn(new EssayGradingResponse("4951", true, "고유 식별을 설명함"));
+
+        var first = answer(key, ANSWER);
+        var replay = answer(key, ANSWER);
+
+        assertThat(first.getStatusCode().value()).isEqualTo(200);
+        assertThat(replay.getStatusCode()).isEqualTo(first.getStatusCode());
+        assertThat(replay.getBody()).isEqualTo(first.getBody());
+        var body = first.getBody();
+        assertThat(body.path("questionId").asString()).isEqualTo("4951");
+        assertThat(body.path("correct").asBoolean()).isTrue();
+        assertThat(body.path("stressDelta").asInt()).isEqualTo(-15);
+        assertThat(body.path("stats").path("stress").asInt()).isEqualTo(35);
+        assertThat(body.path("completed").asBoolean()).isTrue();
+        assertThat(body.path("nextQuestion").isNull()).isTrue();
+        assertThat(body.has("gradingStatus")).isFalse();
+        assertThat(resultCount()).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_action_result
+                WHERE slot_id = ? AND knowledge_delta = 3 AND logic_delta = 2
+                  AND sensitivity_delta = 2 AND stress_delta = -15
+                  AND perfect_bonus_awarded = false
+                """, Integer.class, SLOT)).isOne();
+
+        assertConflict(() -> answer(key, "변경한 답안"), ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+    }
+
+    @Test
+    void completesEmptyEssayWithoutAi() {
+        var response = answer(UUID.randomUUID(), "");
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody().path("correct").asBoolean()).isFalse();
+        assertThat(response.getBody().path("stressDelta").asInt()).isEqualTo(20);
+        assertThat(response.getBody().path("stats").path("stress").asInt()).isEqualTo(70);
+        assertThat(resultCount()).isOne();
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void completesUngradableEssayWithoutRewardOrPenalty() {
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.AI_INPUT_UNPROCESSABLE));
+
+        var response = answer(UUID.randomUUID(), ANSWER);
+        var body = response.getBody();
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(body.path("gradingStatus").asString()).isEqualTo("UNGRADABLE");
+        assertThat(body.path("correct").isNull()).isTrue();
+        assertThat(body.path("completed").asBoolean()).isTrue();
+        assertThat(body.path("stressDelta").asInt()).isZero();
+        assertThat(body.path("stats").path("stress").asInt()).isEqualTo(50);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM tbl_action_result
+                WHERE slot_id = ? AND knowledge_delta = 0 AND logic_delta = 0
+                  AND agility_delta = 0 AND sensitivity_delta = 0
+                  AND stress_delta = 0 AND perfect_bonus_awarded = false
+                """, Integer.class, SLOT)).isOne();
+    }
+
+    @Test
+    void completesRetryAfter503AndReplaysSuccess() {
+        UUID key = UUID.randomUUID();
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
+                .thenReturn(new EssayGradingResponse("4951", true, "고유 식별을 설명함"));
+
+        assertConflict(() -> answer(key, ANSWER), ErrorCode.AI_SERVICE_UNAVAILABLE);
+        assertThat(state()).isEqualTo("RETRY_PENDING");
+        assertThat(resultCount()).isZero();
+
+        var retry = answer(key, ANSWER);
+        assertThat(retry.getStatusCode().value()).isEqualTo(200);
+        assertThat(answer(key, ANSWER).getBody()).isEqualTo(retry.getBody());
+        assertThat(resultCount()).isOne();
+        verify(ai, times(2)).grade(any(EssayGradingRequest.class));
+    }
+
+    @Test
+    void rollsBackFinishedEssayAndRetriesWithoutCallingAiAgain() {
+        UUID key = UUID.randomUUID();
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenReturn(new EssayGradingResponse("4951", true, "고유 식별을 설명함"));
+
+        // 행동칸 종료 후 성공 응답을 저장하기 직전에 예외를 발생시킨다.
+        // 설정 단계에서 MANDATORY 검사가 실행되지 않도록 실제 스파이에 예외를 설정한다.
+        QuizFinishService target = AopTestUtils.getUltimateTargetObject(quizFinishService);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("최종 저장 실패 재현");
+        }).doCallRealMethod().when(target)
+                .finishEssay(eq(MEMBER), eq(GAME), any(EssayAnswerResultService.AppliedGrade.class));
+
+        assertThatThrownBy(() -> answer(key, ANSWER))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("최종 저장 실패 재현");
+        assertThat(state()).isNull();
+        assertThat(resultCount()).isZero();
+        assertThat(mapper.readTree(basis()).path("pendingEssayGrade").isObject()).isTrue();
+
+        var retry = answer(key, ANSWER);
+        assertThat(retry.getStatusCode().value()).isEqualTo(200);
+        assertThat(retry.getBody().path("stats").path("stress").asInt()).isEqualTo(35);
+        assertThat(resultCount()).isOne();
+        verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+    }
 
     private EssayAnswerService.SubmissionResult submit(UUID key, String answer) {
         return service.submitAnswer(
@@ -118,7 +349,7 @@ class EssaySubmissionIntegrationTest {
         });
 
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var first = executor.submit(() -> submit(key, ANSWER));
+            var first = executor.submit(() -> answer(key, ANSWER));
             try {
                 assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
 
@@ -126,18 +357,20 @@ class EssaySubmissionIntegrationTest {
                 assertThat(writtenAnswer()).isEqualTo(ANSWER);
                 assertThat(state()).isNull();
 
-                assertConflict(() -> submit(key, ANSWER),
+                assertConflict(() -> answer(key, ANSWER),
                         ErrorCode.ANSWER_ALREADY_SUBMITTED);
-                assertConflict(() -> submit(UUID.randomUUID(), ANSWER),
+                assertConflict(() -> answer(UUID.randomUUID(), ANSWER),
                         ErrorCode.ANSWER_ALREADY_SUBMITTED);
-                assertConflict(() -> submit(key, "변경된 답안"),
+                assertConflict(() -> answer(key, "변경된 답안"),
                         ErrorCode.IDEMPOTENCY_KEY_REUSED);
             } finally {
                 release.countDown();
             }
 
-            assertThat(first.get(10, TimeUnit.SECONDS))
-                    .isInstanceOf(EssayAnswerService.GradedAnswer.class);
+            var response = first.get(10, TimeUnit.SECONDS);
+            assertThat(response.getStatusCode().value()).isEqualTo(200);
+            assertThat(answer(key, ANSWER).getBody()).isEqualTo(response.getBody());
+            assertThat(resultCount()).isOne();
         }
 
         verify(ai, times(1)).grade(any(EssayGradingRequest.class));

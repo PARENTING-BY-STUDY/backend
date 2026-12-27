@@ -26,7 +26,6 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.relationship.service.RunawayJudgeService;
-import com.parentingbystudy.backend.relationship.service.RunawayJudgeService.Outcome;
 import com.parentingbystudy.backend.schedule.entity.MonthPlan;
 import com.parentingbystudy.backend.schedule.entity.MonthPlanState;
 import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
@@ -56,6 +55,7 @@ public class TimedOxAnswerService {
     private final IdempotencyService idempotencyService;
     private final RunawayJudgeService runawayJudgeService;
     private final Clock clock;
+    private final QuizFinishService quizFinishService;
 
     @Transactional(readOnly = true)
     public Optional<ActivityType> findAnswerActivityType(
@@ -127,7 +127,7 @@ public class TimedOxAnswerService {
                 new Stats(
                         stats.affection(), stats.knowledge(), stats.logic(),
                         stats.agility(), stats.sensitivity(), stats.stress()),
-                false,
+                attempt.slot().getStatus() == ActionSlotStatus.COMPLETED,
                 applied.nextQuestion());
     }
 
@@ -164,15 +164,12 @@ public class TimedOxAnswerService {
         return questions.stream().filter(question -> question.getAnswerState() == null).toList();
     }
 
+    // 미응답 문항이 하나만 남으면 현재 문항을 확정한 뒤 행동칸을 종료한다. (ACT-API-007)
     private SlotQuestion requireNextQuestion(List<SlotQuestion> unanswered) {
-        // 마지막 문항은 퀴즈 종료 서비스와 함께 확정한다. (ACT-API-006, ACT-API-007)
-        if (unanswered.size() < 2) {
-            throw new BusinessException(
-                    ErrorCode.INTERNAL_SERVER_ERROR,
-                    "마지막 문항의 퀴즈 종료 연동이 필요합니다.",
-                    List.of());
+        if (unanswered.isEmpty()) {
+            throw new BusinessException(ErrorCode.SLOT_STATE_INVALID);
         }
-        return unanswered.get(1);
+        return unanswered.size() == 1 ? null : unanswered.get(1);
     }
 
     // 제출과 조회 모두 실제 스트레스 반영량으로 문항을 한 번만 확정한다. (ACT-API-003, ACT-API-011)
@@ -192,8 +189,15 @@ public class TimedOxAnswerService {
                     submittedAnswer, grade.correct(), appliedStressDelta, processedAt);
         }
 
+        // 마지막 문항은 직접 제출과 이어풀기 시간 초과 모두 같은 경로에서 정산한다. (ACT-API-007)
+        if (next == null) {
+            quizFinishService.finishObjective(
+                    memberId, gameId, attempt.slot().getSlotId(), processedAt);
+            return new AppliedAnswer(change.stressDelta(), null);
+        }
+
         NextQuestion nextQuestion = openNextQuestion(
-                gameId, attempt, next, change.stress(), processedAt);
+                memberId, gameId, attempt, next, change.stress(), processedAt);
         return new AppliedAnswer(change.stressDelta(), nextQuestion);
     }
 
@@ -254,17 +258,15 @@ public class TimedOxAnswerService {
     }
 
     private NextQuestion openNextQuestion(
-            long gameId, LockedAttempt attempt, SlotQuestion next,
+            long memberId, long gameId, LockedAttempt attempt, SlotQuestion next,
             int stress, Instant openedAt) {
         if (stress == Daughter.MAX_STRESS) {
             // 스트레스 상한 도달 시 다음 문항 공개 전에 가출을 판정한다. (REL-API-004)
             var judgment = runawayJudgeService.judgeAfterStressChange(
                     gameId, attempt.daughter().year(), attempt.daughter().month(),
                     attempt.slot().getSlotId());
-            if (judgment.outcome() != Outcome.RUNAWAY) {
-                // 6년 차 12월의 엔딩 우선 처리에는 END-API-001 연동이 필요하다.
-                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
-            }
+            // 마지막 달의 엔딩과 일반 가출 모두 다음 문항을 공개하지 않는다. (ACT-API-003, ACT-API-011)
+            quizFinishService.handleInterruption(memberId, gameId, judgment.outcome());
             return null;
         }
 

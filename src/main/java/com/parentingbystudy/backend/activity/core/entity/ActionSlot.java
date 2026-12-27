@@ -64,6 +64,21 @@ public class ActionSlot {
         this.status = ActionSlotStatus.IN_PROGRESS;
     }
 
+    // 마지막 문항까지 확정된 채점형 퀴즈만 완료한다. (ACT-API-007)
+    public void completeQuiz() {
+        if (status != ActionSlotStatus.IN_PROGRESS) {
+            throw new IllegalStateException("진행 중인 행동칸만 완료할 수 있습니다.");
+        }
+
+        if (activityType != ActivityType.TIMED_OX
+                && activityType != ActivityType.MULTIPLE_CHOICE
+                && activityType != ActivityType.WRITTEN_ANSWER) {
+            throw new IllegalStateException("채점형 퀴즈만 완료할 수 있습니다.");
+        }
+
+        this.status = ActionSlotStatus.COMPLETED;
+    }
+
     public ActionSlot(Long monthPlanId, short slotNo,
                       ActivityType activityType, Long progressId) {
         this.monthPlanId = monthPlanId;
