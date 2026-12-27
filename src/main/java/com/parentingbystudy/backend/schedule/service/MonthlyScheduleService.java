@@ -24,6 +24,7 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
@@ -257,11 +258,14 @@ public class MonthlyScheduleService {
     }
 
     private MonthPlan getOrCreateMonthPlan(ScheduleGameRepository.GameState game) {
-        return monthPlanRepository
-                .findByDaughterIdAndGameYearAndGameMonthForUpdate(
-                        game.gameId(), game.year(), game.month())
-                .orElseGet(() -> monthPlanRepository.save(
-                        new MonthPlan(game.gameId(), game.year(), game.month())));
+        return getOrCreateMonthPlan(game.gameId(), game.year(), game.month());
+    }
+
+    // 딸을 잠근 뒤 목적지 월만 준비한다. 이미 저장한 일정과 완료 기록은 그대로 둔다. (DBG-API-001)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public MonthPlan getOrCreateMonthPlan(long gameId, short year, short month) {
+        return monthPlanRepository.findByDaughterIdAndGameYearAndGameMonthForUpdate(gameId, year, month)
+                .orElseGet(() -> monthPlanRepository.save(new MonthPlan(gameId, year, month)));
     }
 
     private ActionSlot createSlot(

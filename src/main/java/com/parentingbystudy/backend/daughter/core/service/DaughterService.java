@@ -97,6 +97,12 @@ public class DaughterService {
         daughter.advanceToNextMonth(expectedYear, expectedMonth);
     }
 
+    // 조작 이력과 월간 일정이 함께 확정되도록 호출자의 트랜잭션에 참여한다. (DBG-API-001)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void jumpToYearMonth(long memberId, long gameId, short year, short month) {
+        findOwnedDaughterForUpdate(memberId, gameId).jumpToYearMonth(year, month);
+    }
+
     private Daughter findOwnedDaughterForUpdate(long memberId, long gameId) {
         Daughter daughter = repository.findByDaughterIdForUpdate(gameId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.GAME_NOT_FOUND));

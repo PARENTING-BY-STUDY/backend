@@ -124,6 +124,19 @@ public class Daughter {
         return INITIAL_AGE + currentGameYear - 1;
     }
 
+    // 시연 이동은 경과한 달의 성장과 이벤트를 실행하지 않고 달력만 변경한다. (DBG-API-001)
+    public void jumpToYearMonth(short year, short month) {
+        if (year < FIRST_GAME_YEAR || year > FINAL_GAME_YEAR
+                || month < FIRST_GAME_MONTH || month > FINAL_GAME_MONTH) {
+            throw new IllegalArgumentException("연차는 1~6, 월은 1~12 범위여야 합니다.");
+        }
+        if (lifecycleState != DaughterLifecycleState.RAISING) {
+            throw new IllegalStateException("육성 중인 회차만 이동할 수 있습니다.");
+        }
+        this.currentGameYear = year;
+        this.currentGameMonth = month;
+    }
+
     // 1~5년차 12월에 다음 해 1월로 전환하며 가출 상태도 유지한다. (SCH-API-003)
     public void advanceToNextYear(int expectedYear) {
         if (expectedYear < FIRST_GAME_YEAR || expectedYear >= FINAL_GAME_YEAR) {
