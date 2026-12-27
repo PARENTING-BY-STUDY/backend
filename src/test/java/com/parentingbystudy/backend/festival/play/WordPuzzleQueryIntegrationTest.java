@@ -21,11 +21,9 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.util.UUID;
 
-import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -78,20 +76,24 @@ class WordPuzzleQueryIntegrationTest {
         match = addMatch(1, "IN_PROGRESS", daughterEntrant, opponentEntrant);
     }
 
-    // 1. 첫 문제: 문장과 칩을 순서대로 반환, 정답은 없음
+    // 1. 첫 문제: 문장과 칩을 순서대로 반환, 정해진 필드 외에는 없음 (정답 노출 방지)
     @Test
     void returnsFirstPuzzleWithoutAnswer() throws Exception {
         long puzzle = addPuzzles()[0];
 
-        getPuzzle(match)
+        ResultActions response = getPuzzle(match)
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keys()", containsInAnyOrder("puzzleId", "template", "chips")))
                 .andExpect(jsonPath("$.puzzleId").value(String.valueOf(puzzle)))
                 .andExpect(jsonPath("$.template").value("문장1 [ ___ ] [ ___ ]"))
                 .andExpect(jsonPath("$.chips", hasSize(4)))
                 .andExpect(jsonPath("$.chips[0].chipId").isString())
                 .andExpect(jsonPath("$.chips[0].text").value("칩1"))
-                .andExpect(jsonPath("$.chips[3].text").value("칩4"))
-                .andExpect(content().string(not(containsString("answer"))));
+                .andExpect(jsonPath("$.chips[3].text").value("칩4"));
+
+        for (int i = 0; i < 4; i++) {
+            response.andExpect(jsonPath("$.chips[" + i + "].keys()", containsInAnyOrder("chipId", "text")));
+        }
     }
 
     // 2. 딸이 답한 문제는 오답이어도 건너뛰고 다음 문제 반환 (상대의 기록은 무시)
