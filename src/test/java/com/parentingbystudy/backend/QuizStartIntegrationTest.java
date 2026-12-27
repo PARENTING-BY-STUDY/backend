@@ -16,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.ObjectMapper;
@@ -37,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.jwt.secret=act002-integration-test-only-key-32bytes")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
-@Sql("/act004-answer-data.sql")
+@Sql(scripts = "/act004-answer-data.sql", config = @SqlConfig(encoding = "UTF-8"))
 class QuizStartIntegrationTest {
 
     private static final long MEMBER_ID = 4101L;

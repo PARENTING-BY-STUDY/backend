@@ -81,6 +81,87 @@ class TimedOxAnswerIntegrationTest {
     }
 
     @Test
+    void finishesTimedOxOnceAndReplaysLastAnswer() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+        String lastKey = UUID.randomUUID().toString();
+
+        // 출제 당시 정답은 순서대로 false, true, false다. (ACT-API-003)
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4951L,
+                        "{\"answer\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4952L,
+                        "{\"answer\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        String first = mvc.perform(answerRequest(token, lastKey, 4953L,
+                        "{\"answer\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andExpect(jsonPath("$.stats.stress").value(35))
+                .andReturn().getResponse().getContentAsString();
+
+        String replay = mvc.perform(answerRequest(token, lastKey, 4953L,
+                        "{\"answer\":false}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(mapper.readTree(replay)).isEqualTo(mapper.readTree(first));
+
+        // 기본 순발력 2와 만점 보너스 1을 한 번만 기록한다. (ACT-API-006, ACT-API-007)
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_result
+                WHERE slot_id = ? AND agility_delta = 3
+                  AND stress_delta = -15 AND perfect_bonus_awarded = TRUE
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT status_code FROM tbl_action_slot WHERE slot_id = ?
+                """, String.class, ATTEMPT_ID)).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void rollsBackLastAnswerWhenInProgressSlotAlreadyHasResult() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4951L,
+                        "{\"answer\":false}"))
+                .andExpect(status().isOk());
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4952L,
+                        "{\"answer\":true}"))
+                .andExpect(status().isOk());
+
+        // 진행 중인 칸에 결과가 이미 존재하면 마지막 답안까지 함께 롤백해야 한다.
+        jdbc.update("""
+                INSERT INTO tbl_action_result (
+                    slot_id, knowledge_delta, logic_delta, agility_delta,
+                    sensitivity_delta, stress_delta, affection_delta,
+                    perfect_bonus_awarded, applied_at, gold_earned
+                ) VALUES (?, 0, 0, 0, 0, 0, 0, FALSE, ?, 0)
+                """, ATTEMPT_ID, NOW.atOffset(ZoneOffset.UTC));
+
+        mvc.perform(answerRequest(token, UUID.randomUUID().toString(), 4953L,
+                        "{\"answer\":false}"))
+                .andExpect(status().is4xxClientError());
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_slot_question
+                WHERE slot_id = ? AND answer_state IS NOT NULL
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(2);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT stress FROM tbl_daughter WHERE daughter_id = ?
+                """, Integer.class, GAME_ID)).isEqualTo(40);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT status_code FROM tbl_action_slot WHERE slot_id = ?
+                """, String.class, ATTEMPT_ID)).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
     void replaysSameKeyWithoutApplyingStressTwice() throws Exception {
         String token = sessions.issue(MEMBER_ID);
         String key = UUID.randomUUID().toString();

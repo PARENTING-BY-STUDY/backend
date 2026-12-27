@@ -10,6 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.jwt.secret=act004-multiple-choice-test-secret-32bytes")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
-@Sql("/act004-answer-data.sql")
+@Sql(scripts = "/act004-answer-data.sql", config = @SqlConfig(encoding = "UTF-8"))
 class MultipleChoiceAnswerIntegrationTest {
 
     private static final long MEMBER_ID = 4101L;
@@ -48,6 +49,47 @@ class MultipleChoiceAnswerIntegrationTest {
 
     @Autowired
     private ObjectMapper mapper;
+
+    @Test
+    void finishesMultipleChoiceIncludingLastCorrectAnswer() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+
+        // 마지막 답안의 SQL 갱신도 종료 시 정답 수에 포함돼야 한다. (ACT-API-004, ACT-API-007)
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4951L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49511\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4952L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49522\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false));
+
+        mvc.perform(answerRequest(
+                        token, GAME_ID, ATTEMPT_ID, 4953L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49533\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.nextQuestion").doesNotExist())
+                .andExpect(jsonPath("$.stats.stress").value(20));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM tbl_action_result
+                WHERE slot_id = ?
+                  AND knowledge_delta = 1
+                  AND logic_delta = 2
+                  AND agility_delta = 1
+                  AND stress_delta = -30
+                  AND perfect_bonus_awarded = TRUE
+                """, Integer.class, ATTEMPT_ID)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT status_code FROM tbl_action_slot WHERE slot_id = ?
+                """, String.class, ATTEMPT_ID)).isEqualTo("COMPLETED");
+    }
 
     @Test
     void submitsFirstCorrectAnswerAndOpensNextQuestion() throws Exception {
