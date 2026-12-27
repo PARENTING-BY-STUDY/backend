@@ -1,9 +1,14 @@
 package com.parentingbystudy.backend.document;
 
 import com.parentingbystudy.backend.auth.service.SessionService;
+import com.parentingbystudy.backend.document.service.ConceptExtractionRunService;
 import com.parentingbystudy.backend.document.service.IndexingRunService;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
+import com.parentingbystudy.backend.integration.ai.client.ConceptExtractionClient;
 import com.parentingbystudy.backend.integration.ai.client.DocumentIndexingClient;
+import com.parentingbystudy.backend.integration.ai.client.SubtopicContentClient;
+import com.parentingbystudy.backend.learning.content.repository.CurriculumRepository;
+import com.parentingbystudy.backend.learning.content.service.ContentGenerationRunService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +39,7 @@ import java.util.concurrent.Future;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -68,8 +74,18 @@ class DocumentRetryIntegrationTest {
     @Autowired
     private IndexingRunService indexingRunService;
     // 가짜 AI 서버 연결
+    @Autowired
+    private ConceptExtractionRunService conceptExtractionRunService;
+    @Autowired
+    private ContentGenerationRunService contentGenerationRunService;
+    @Autowired
+    private CurriculumRepository curriculumRepository;
     @MockitoBean
     private DocumentIndexingClient indexingClient;
+    @MockitoBean
+    private ConceptExtractionClient conceptExtractionClient;
+    @MockitoBean
+    private SubtopicContentClient subtopicContentClient;
 
     private long member;
     private long source;
@@ -192,7 +208,41 @@ class DocumentRetryIntegrationTest {
         assertThat(attempts()).last().isEqualTo("INDEXING 5 PROCESSING");
     }
 
-    // 9. 처리 중인 자료: 409
+    // 9. 접수한 개념 추출 재시도는 새 작업 번호로 AI 서버에 요청
+    @Test
+    void retriedConceptExtractionIsRequestedToAiServer() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        mvc.perform(retry(document, newKey())).andExpect(status().isAccepted());
+        long newAttempt = pendingAttemptId();
+        doAnswer(invocation -> {
+            assertThat(attempts()).last().isEqualTo("CONCEPT_EXTRACTION 2 PROCESSING");
+            return null;
+        }).when(conceptExtractionClient).extract(source, newAttempt);
+
+        // 2번째 작업은 등록 10초 뒤 실행
+        waitRetryDelay(newAttempt);
+        conceptExtractionRunService.runPending();
+
+        verify(conceptExtractionClient).extract(source, newAttempt);
+        assertThat(attempts()).contains("CONCEPT_EXTRACTION 2 COMPLETED");
+    }
+
+    // 10. 접수한 콘텐츠 생성 재시도는 새 작업 번호로 AI 서버에 요청
+    @Test
+    void retriedContentGenerationIsRequestedToAiServer() throws Exception {
+        long subtopic = curriculumRepository.insertSubtopic(source, 1, "세포", List.of("a"));
+        attempt("CONTENT_GENERATION", 1, "FAILED", true);
+        mvc.perform(retry(document, newKey())).andExpect(status().isAccepted());
+        long newAttempt = pendingAttemptId();
+
+        waitRetryDelay(newAttempt);
+        contentGenerationRunService.runPending();
+
+        verify(subtopicContentClient).requestGeneration(source, newAttempt, subtopic, List.of("a"));
+        assertThat(attempts()).last().isEqualTo("CONTENT_GENERATION 2 PROCESSING");
+    }
+
+    // 11. 처리 중인 자료: 409
     @Test
     void processingDocumentIsNotFailed() throws Exception {
         attempt("INDEXING", 1, "PROCESSING", false);
@@ -202,7 +252,7 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FAILED"));
     }
 
-    // 10. 결과 반영 전의 실패: 409 (자동 재시도 가능)
+    // 12. 결과 반영 전의 실패: 409 (자동 재시도 가능)
     @Test
     void unappliedFailureIsNotFailed() throws Exception {
         attempt("CONCEPT_EXTRACTION", 1, "FAILED", false);
@@ -213,7 +263,7 @@ class DocumentRetryIntegrationTest {
         assertThat(pendingCount()).isZero();
     }
 
-    // 11. 완료된 자료: 409
+    // 13. 완료된 자료: 409
     @Test
     void readyDocumentIsNotFailed() throws Exception {
         attempt("CONTENT_GENERATION", 1, "COMPLETED", true);
@@ -223,7 +273,7 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FAILED"));
     }
 
-    // 12. 같은 키로 다른 자료 요청: 409
+    // 14. 같은 키로 다른 자료 요청: 409
     @Test
     void sameKeyWithOtherDocumentIsRejected() throws Exception {
         attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
@@ -243,7 +293,7 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
     }
 
-    // 13. 요청 키 없음: 400
+    // 15. 요청 키 없음: 400
     @Test
     void missingKeyIsInvalid() throws Exception {
         mvc.perform(post("/v1/documents/{documentId}/retries", document)
@@ -253,7 +303,7 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.fieldErrors[0].field").value(IdempotencyKey.HEADER));
     }
 
-    // 14. 다른 회원 자료: 403
+    // 16. 다른 회원 자료: 403
     @Test
     void otherMembersDocumentIsForbidden() throws Exception {
         attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
@@ -264,7 +314,7 @@ class DocumentRetryIntegrationTest {
         assertThat(pendingCount()).isZero();
     }
 
-    // 15. 없는 자료: 404
+    // 17. 없는 자료: 404
     @Test
     void unknownDocumentIsNotFound() throws Exception {
         mvc.perform(retry(Long.MAX_VALUE, newKey()))
@@ -272,7 +322,7 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FOUND"));
     }
 
-    // 16. 비로그인: 401
+    // 18. 비로그인: 401
     @Test
     void anonymousRequestIsUnauthorized() throws Exception {
         mvc.perform(post("/v1/documents/{documentId}/retries", document)
@@ -370,6 +420,19 @@ class DocumentRetryIntegrationTest {
                 SELECT stage_code || ' ' || attempt_no || ' ' || status_code
                 FROM tbl_source_processing_attempt WHERE source_id = ? ORDER BY source_attempt_id
                 """, String.class, source);
+    }
+
+    private long pendingAttemptId() {
+        return jdbc.queryForObject("""
+                SELECT source_attempt_id FROM tbl_source_processing_attempt
+                WHERE source_id = ? AND status_code = 'PENDING'
+                """, Long.class, source);
+    }
+
+    // 재시도 대기 시간(10초)이 지난 상태로 변경
+    private void waitRetryDelay(long attemptId) {
+        jdbc.update("UPDATE tbl_source_processing_attempt SET started_at = started_at - interval '11 seconds' "
+                + "WHERE source_attempt_id = ?", attemptId);
     }
 
     private int pendingCount() {
