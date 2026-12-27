@@ -10,6 +10,8 @@ import com.parentingbystudy.backend.learning.content.repository.CurriculumReposi
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.TransientDataAccessException;
 
 import java.time.Duration;
 import java.util.List;
@@ -21,8 +23,9 @@ import java.util.Optional;
 @Service
 public class ContentGenerationRunService {
 
-    // 처리 단계, DB에 저장할 실패 사유
+    // 처리 단계, DB에 저장할 실패 코드와 사유
     private static final SourceProcessingStage STAGE = SourceProcessingStage.CONTENT_GENERATION;
+    private static final String DATABASE_UNAVAILABLE = "DATABASE_UNAVAILABLE";
     private static final String REQUEST_FAILED = "학습 콘텐츠 생성 요청에 실패했습니다.";
     private static final String NO_SUBTOPIC = "학습 자료에 소주제가 없습니다.";
     private static final String TIMED_OUT = "학습 콘텐츠 생성 시간이 초과되었습니다.";
@@ -74,6 +77,9 @@ public class ContentGenerationRunService {
             for (SubtopicConcepts subtopic : subtopics) {
                 client.requestGeneration(sourceId.get(), attemptId, subtopic.subtopicId(), subtopic.conceptKeys());
             }
+        } catch (TransientDataAccessException | DataAccessResourceFailureException exception) {
+            // 일시적인 DB 오류는 자동으로 재시도한다.
+            attemptService.fail(attemptId, DATABASE_UNAVAILABLE, REQUEST_FAILED);
         } catch (RuntimeException exception) {
             ErrorCode code = exception instanceof BusinessException business
                     ? business.getErrorCode() : ErrorCode.INTERNAL_SERVER_ERROR;
