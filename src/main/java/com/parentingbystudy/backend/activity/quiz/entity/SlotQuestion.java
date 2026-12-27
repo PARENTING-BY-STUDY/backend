@@ -113,6 +113,17 @@ public class SlotQuestion {
         this.writtenAnswer = answer;
     }
 
+    // 최초 키와 답안을 검증한 뒤 재시도 대기 상태를 해제한다. (ACT-API-005)
+    // 저장된 답안이 있고 판정 상태가 null이면 제출 검증 서비스가 채점 중으로 판단한다.
+    public void startEssayGradingRetry() {
+        if (!"RETRY_PENDING".equals(answerState) || writtenAnswer == null) {
+            throw new IllegalStateException("재채점을 시작할 수 없는 문항입니다.");
+        }
+
+        // 최초 답안과 요청 키, 출제 당시 채점 기준은 재시도에도 유지한다.
+        this.answerState = null;
+    }
+
     // 시간 내에 제출한 O/X 선택값과 채점 결과를 기록한다. (ACT-API-003)
     public void submitTimedOxAnswer(
             boolean answer, boolean correct, short stressDelta, Instant answeredAt) {

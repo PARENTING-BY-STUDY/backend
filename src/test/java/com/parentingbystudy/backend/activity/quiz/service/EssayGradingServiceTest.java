@@ -57,10 +57,9 @@ class EssayGradingServiceTest {
         assertThat(service.findMatchedKeywords("일반 규칙", keywords)).isEmpty();
     }
 
-    // 출제 당시 본문과 원본 문항의 채점 기준을 사용하고,
-// 답안에 없는 핵심어도 AI에 함께 전달한다. (AI-API-007)
+    // 원본 문항이 수정돼도 출제 당시 저장한 모범 답안과 채점 기준을 사용한다. (AI-API-007)
     @Test
-    void createsGradingRequestWithAllKeywords() {
+    void createsGradingRequestWithIssuedSnapshot() {
         SlotQuestion slotQuestion = mock(SlotQuestion.class);
         Question question = mock(Question.class);
 
@@ -68,11 +67,17 @@ class EssayGradingServiceTest {
         when(slotQuestion.getOriginalQuestionId()).thenReturn(7L);
         when(slotQuestion.getPromptAtIssue()).thenReturn("예외 조건이 있으면 어떻게 되는가?");
         when(question.getQuestionId()).thenReturn(7L);
-        when(question.getModelAnswer()).thenReturn("일반 규칙이 적용되지 않는다.");
-        when(question.getKeywords()).thenReturn(new String[]{"예외 조건", "일반 규칙"});
-        when(question.getGradingCriteria()).thenReturn("규칙의 적용 제외를 설명해야 한다.");
 
-        var request = service.createGradingRequest(slotQuestion, question, "일반 규칙이 제외된다.");
+        // 현재 원본의 내용과 출제 당시 기준을 다르게 설정해 어느 쪽을 사용하는지 확인한다.
+        when(question.getModelAnswer()).thenReturn("수정된 모범 답안");
+        when(question.getKeywords()).thenReturn(new String[]{"수정된 핵심어"});
+        when(question.getGradingCriteria()).thenReturn("수정된 채점 기준");
+
+        var request = service.createGradingRequest(
+                slotQuestion, question, "일반 규칙이 제외된다.",
+                "일반 규칙이 적용되지 않는다.",
+                new String[]{"예외 조건", "일반 규칙"},
+                "규칙의 적용 제외를 설명해야 한다.");
 
         assertThat(request).isEqualTo(new EssayGradingRequest(
                 "101",
@@ -92,10 +97,11 @@ class EssayGradingServiceTest {
 
         when(slotQuestion.getSlotQuestionId()).thenReturn(101L);
         when(slotQuestion.getOriginalQuestionId()).thenReturn(7L);
+        when(slotQuestion.getPromptAtIssue()).thenReturn("출제 당시 문항");
         when(question.getQuestionId()).thenReturn(7L);
-        when(question.getKeywords()).thenReturn(null);
 
-        var request = service.createGradingRequest(slotQuestion, question, "제출 답안");
+        var request = service.createGradingRequest(
+                slotQuestion, question, "제출 답안", "모범 답안", null, "채점 기준");
 
         assertThat(request.keywords()).isEmpty();
     }
@@ -109,7 +115,8 @@ class EssayGradingServiceTest {
         when(slotQuestion.getOriginalQuestionId()).thenReturn(7L);
         when(question.getQuestionId()).thenReturn(8L);
 
-        assertThatThrownBy(() -> service.createGradingRequest(slotQuestion, question, "제출 답안"))
+        assertThatThrownBy(() -> service.createGradingRequest(
+                slotQuestion, question, "제출 답안", "모범 답안", new String[0], "채점 기준"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("출제 문항과 원본 문항이 일치하지 않습니다.");
     }

@@ -1,8 +1,5 @@
 package com.parentingbystudy.backend.activity.quiz.service;
 
-import com.parentingbystudy.backend.activity.quiz.dto.request.EssayAnswerRequest;
-import com.parentingbystudy.backend.activity.quiz.entity.Question;
-import com.parentingbystudy.backend.activity.quiz.entity.SlotQuestion;
 import com.parentingbystudy.backend.activity.quiz.service.EssayAnswerService.GradingStatus;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -10,10 +7,9 @@ import com.parentingbystudy.backend.integration.ai.client.EssayGradingClient;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingRequest;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingResponse;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,17 +21,22 @@ import static org.mockito.Mockito.when;
 class EssayAnswerServiceTest {
 
     private final EssayGradingClient gradingClient = mock(EssayGradingClient.class);
-    private final EssayAnswerService service =
-            new EssayAnswerService(new EssayGradingService(), gradingClient);
+    private final EssayAnswerService service = new EssayAnswerService(gradingClient);
 
-    private final SlotQuestion slotQuestion = mock(SlotQuestion.class);
-    private final Question question = mock(Question.class);
+    // 제출 준비 단계에서 만든 AI 요청과 답안에 일치한 핵심어 목록을 재현한다.
+    private EssayAnswerPreparationService.PreparedAnswer prepared(
+            EssayGradingRequest request, String... matchedKeywords) {
+        return new EssayAnswerPreparationService.PreparedAnswer(
+                UUID.fromString("12345678-1234-4234-8234-123456789abc"),
+                request,
+                List.of(matchedKeywords)
+        );
+    }
 
-    // 빈 문자열과 공백만 있는 답안은 AI를 호출하지 않고 오답으로 확정한다. (ACT-API-005)
-    @ParameterizedTest
-    @ValueSource(strings = {"", "   ", "\t\n"})
-    void rejectsBlankAnswerWithoutCallingAi(String answer) {
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+    // 제출 준비 단계에서 빈 답안으로 판정되면 AI 호출 없이 오답으로 처리한다. (ACT-API-005)
+    @Test
+    void rejectsBlankAnswerWithoutCallingAi() {
+        var grade = service.gradeAnswer(prepared(null));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.INCORRECT);
         assertThat(grade.reason()).isEqualTo("빈 답안");
@@ -51,7 +52,7 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request))
                 .thenReturn(new EssayGradingResponse("101", false, "규칙 적용 여부가 반대임"));
 
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+        var grade = service.gradeAnswer(prepared(request, "예외 조건", "일반 규칙"));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.INCORRECT);
         assertThat(grade.reason()).isEqualTo("규칙 적용 여부가 반대임");
@@ -67,7 +68,7 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request))
                 .thenReturn(new EssayGradingResponse("101", true, "적용 제외를 설명함"));
 
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+        var grade = service.gradeAnswer(prepared(request, "예외 조건"));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.CORRECT);
         assertThat(grade.matchedKeywords()).containsExactly("예외 조건");
@@ -82,7 +83,7 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request))
                 .thenReturn(new EssayGradingResponse("101", true, "같은 의미로 설명함"));
 
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+        var grade = service.gradeAnswer(prepared(request));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.CORRECT);
         assertThat(grade.matchedKeywords()).isEmpty();
@@ -97,7 +98,7 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request))
                 .thenReturn(new EssayGradingResponse("101", true, "모범 답안과 일치함"));
 
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+        var grade = service.gradeAnswer(prepared(request));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.CORRECT);
         assertThat(grade.matchedKeywords()).isEmpty();
@@ -112,7 +113,7 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request))
                 .thenThrow(new BusinessException(ErrorCode.AI_INPUT_UNPROCESSABLE));
 
-        var grade = service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer));
+        var grade = service.gradeAnswer(prepared(request, "예외 조건"));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.UNGRADABLE);
         assertThat(grade.reason()).isEqualTo("AI 판정 불가");
@@ -128,20 +129,12 @@ class EssayAnswerServiceTest {
         when(gradingClient.grade(request)).thenThrow(exception);
 
         assertThatThrownBy(() ->
-                service.gradeAnswer(slotQuestion, question, new EssayAnswerRequest(answer)))
+                service.gradeAnswer(prepared(request, "일반 규칙")))
                 .isSameAs(exception);
     }
 
-    // 출제 문항과 원본 문항을 연결하고 AI에 전달할 요청의 기댓값을 만든다.
+    // AI 클라이언트에 전달할 요청의 기댓값을 만든다.
     private EssayGradingRequest prepareRequest(String answer, String... keywords) {
-        when(slotQuestion.getSlotQuestionId()).thenReturn(101L);
-        when(slotQuestion.getOriginalQuestionId()).thenReturn(7L);
-        when(slotQuestion.getPromptAtIssue()).thenReturn("예외 조건이 있으면 어떻게 되는가?");
-        when(question.getQuestionId()).thenReturn(7L);
-        when(question.getModelAnswer()).thenReturn("일반 규칙이 적용되지 않는다.");
-        when(question.getKeywords()).thenReturn(keywords);
-        when(question.getGradingCriteria()).thenReturn("규칙의 적용 제외를 설명해야 한다.");
-
         return new EssayGradingRequest(
                 "101",
                 "예외 조건이 있으면 어떻게 되는가?",

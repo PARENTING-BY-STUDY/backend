@@ -37,19 +37,18 @@ public class EssayGradingService {
                 .toList();
     }
 
-    // 출제 당시 문항 본문과 해당 원본 문항의 채점 기준을 함께 전달한다. (AI-API-007)
+    // 출제 당시 본문과 저장된 채점 기준으로 AI 요청을 만든다. (AI-API-007)
     public EssayGradingRequest createGradingRequest(
-            SlotQuestion slotQuestion, Question question, String answer) {
+            SlotQuestion slotQuestion, Question question, String answer,
+            String modelAnswer, String[] keywords, String gradingCriteria) {
 
-        // 다른 문항의 모범 답안과 채점 기준이 섞이는 것을 방지한다.
+        // 출제 문항과 원본 문항이 올바르게 연결됐는지 확인한다.
         if (slotQuestion.getOriginalQuestionId() == null
                 || !slotQuestion.getOriginalQuestionId().equals(question.getQuestionId())) {
             throw new IllegalArgumentException("출제 문항과 원본 문항이 일치하지 않습니다.");
         }
 
-        // 답안에서 찾은 핵심어와 비교할 수 있도록 등록된 핵심어 전체를 보낸다.
-        // 등록된 핵심어가 없어도 AI가 채점할 수 있도록 빈 배열로 전달한다.
-        String[] keywords = question.getKeywords();
+        // 답안에 없는 핵심어도 AI가 검토할 수 있도록 출제 당시 목록 전체를 전달한다.
         List<String> allKeywords = keywords == null
                 ? List.of()
                 : Arrays.stream(keywords)
@@ -60,9 +59,9 @@ public class EssayGradingService {
                 slotQuestion.getSlotQuestionId().toString(),
                 slotQuestion.getPromptAtIssue(),
                 answer,
-                question.getModelAnswer(),
+                modelAnswer,
                 allKeywords,
-                question.getGradingCriteria()
+                gradingCriteria
         );
     }
 }
