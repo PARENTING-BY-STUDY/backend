@@ -124,7 +124,7 @@ public class EssayAnswerValidationService {
     // AI 호출 뒤에는 최초 제출 키와 답안을 대조하고 현재 채점 중인 문항만 가져온다.
     // 장애 복구는 접수 이후 자료 상태가 바뀌어도 최초 답안을 보존할 수 있어야 한다.
     @Transactional(propagation = Propagation.MANDATORY)
-    public SlotQuestion lockGradingQuestion(
+    public GradingTarget lockGradingQuestion(
             long memberId, long gameId, long attemptId, long questionId,
             UUID requestId, String answer) {
 
@@ -151,7 +151,11 @@ public class EssayAnswerValidationService {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
 
-        return item;
+        return new GradingTarget(locked.slot(), item);
+    }
+
+    // 결과를 저장할 때 이미 잠근 행동칸과 문항을 함께 사용한다. (ACT-API-005)
+    public record GradingTarget(ActionSlot slot, SlotQuestion question) {
     }
 
     // 출제 문항을 잠근 상태에서 최초 제출, 채점 중, 재시도 대기를 구분한다. (ACT-API-005)

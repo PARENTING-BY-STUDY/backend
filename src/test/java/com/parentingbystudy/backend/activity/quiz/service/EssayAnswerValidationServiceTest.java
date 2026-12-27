@@ -222,7 +222,9 @@ class EssayAnswerValidationServiceTest {
         var result = service.lockGradingQuestion(
                 MEMBER_ID, GAME_ID, ATTEMPT_ID, QUESTION_ID, REQUEST_ID, ANSWER);
 
-        assertThat(result).isSameAs(slotQuestion);
+        // 결과 저장까지 같은 행동칸과 출제 문항을 사용해야 한다.
+        assertThat(result.slot()).isSameAs(slot);
+        assertThat(result.question()).isSameAs(slotQuestion);
     }
 
     // 다른 답안의 채점 결과가 현재 문항을 덮어쓰는 것을 막는다.

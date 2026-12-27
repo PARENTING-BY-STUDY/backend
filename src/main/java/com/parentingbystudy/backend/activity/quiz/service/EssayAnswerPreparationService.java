@@ -91,10 +91,11 @@ public class EssayAnswerPreparationService {
             long memberId, long gameId, long attemptId, long questionId,
             UUID requestId, String answer) {
 
-        var question = validationService.lockGradingQuestion(
+        // 장애 복구 시 문항만 재시도 대기로 전환하고 행동칸은 진행 중으로 둔다.
+        var target = validationService.lockGradingQuestion(
                 memberId, gameId, attemptId, questionId, requestId, answer);
 
-        question.markEssayRetryPending();
+        target.question().markEssayRetryPending();
     }
 
     // 트랜잭션 종료 후에도 출제 문항 엔티티를 다시 조회하지 않고 채점할 수 있다.
