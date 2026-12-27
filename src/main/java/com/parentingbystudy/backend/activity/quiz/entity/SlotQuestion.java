@@ -2,9 +2,12 @@ package com.parentingbystudy.backend.activity.quiz.entity;
 
 import jakarta.persistence.*;
 import lombok.Getter;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 @Getter
 @Entity
@@ -80,6 +83,34 @@ public class SlotQuestion {
         if (this.openedAt == null) {
             this.openedAt = openedAt;
         }
+    }
+
+    // 최초 제출 키와 답안 원문을 보존하고 출제 당시 채점 기준은 유지한다. (ACT-API-005)
+    public void recordFirstEssaySubmission(UUID requestId, String answer, ObjectMapper objectMapper) {
+        Objects.requireNonNull(requestId, "requestId");
+        Objects.requireNonNull(answer, "answer");
+
+        // 공개된 미응답 문항에만 최초 답안을 기록한다.
+        // 빈 문자열도 제출된 답안이므로 null 여부로 제출 이력을 구분한다.
+        if (openedAt == null || answerState != null || writtenAnswer != null) {
+            throw new IllegalStateException("최초 제출이 가능한 문항이 아닙니다.");
+        }
+
+        // 출제 당시 저장한 채점 기준이 없으면 요청 키만 따로 저장하지 않는다.
+        if (gradingBasis == null || gradingBasis.isBlank()
+                || !(objectMapper.readTree(gradingBasis) instanceof ObjectNode metadata)
+                || !metadata.path("gradingSnapshot").isObject()) {
+            throw new IllegalStateException("출제 당시 채점 기준을 확인할 수 없습니다.");
+        }
+
+        // 기존 요청 키를 덮어쓰면 재시도 시 최초 제출을 확인할 수 없다.
+        if (metadata.has("submissionRequestId")) {
+            throw new IllegalStateException("이미 최초 제출 키가 저장된 문항입니다.");
+        }
+
+        metadata.put("submissionRequestId", requestId.toString());
+        this.gradingBasis = objectMapper.writeValueAsString(metadata);
+        this.writtenAnswer = answer;
     }
 
     // 시간 내에 제출한 O/X 선택값과 채점 결과를 기록한다. (ACT-API-003)
