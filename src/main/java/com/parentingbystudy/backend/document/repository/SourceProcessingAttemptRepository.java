@@ -21,6 +21,15 @@ public interface SourceProcessingAttemptRepository extends JpaRepository<SourceP
     List<SourceProcessingAttempt> findByStageCodeAndStatusCodeOrderBySourceAttemptId(
             SourceProcessingStage stageCode, SourceProcessingStatus statusCode);
 
+    // 특정 단계와 상태의 작업 목록 (추가 출제 제외, 먼저 등록된 순)
+    @Query(value = """
+            SELECT * FROM tbl_source_processing_attempt
+            WHERE stage_code = :stage AND status_code = :status
+              AND (erd_metadata(validation_result)->>'purpose') IS DISTINCT FROM 'EXTRA_QUESTION'
+            ORDER BY source_attempt_id
+            """, nativeQuery = true)
+    List<SourceProcessingAttempt> findWithoutExtraQuestion(String stage, String status);
+
     // 미반영 처리 결과의 작업 ID 목록 (추가 출제 제외)
     // 추가 출제 여부(purpose)가 JSON 값으로 네이티브 쿼리 사용
     @Query(value = """

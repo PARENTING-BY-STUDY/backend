@@ -98,6 +98,29 @@ app:
     # 이 시간이 지나도 커리큘럼 작업이 처리 중이면 멈춘 것으로 판단해 실패 처리
     stalled-timeout: 3m
 
+  # 개념 추출·콘텐츠 생성 공통
+  ai-stage:
+    # 실패 후 1·2·3번째 재시도까지 기다리는 시간
+    retry-delays: 10s,30s,60s
+
+  # 개념 추출
+  concept-extraction:
+    # 대기 중인 개념 추출 작업을 확인하는 간격
+    check-interval: 5s
+    # AI 서버가 분석을 마치고 응답할 때까지 기다리는 시간
+    read-timeout: 10m
+    # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
+    stalled-timeout: 15m
+
+  # 콘텐츠 생성
+  content-generation:
+    # 대기 중인 콘텐츠 생성 작업을 확인하는 간격
+    check-interval: 5s
+    # 소주제별 접수 응답 대기 시간
+    read-timeout: 10s
+    # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
+    stalled-timeout: 15m
+
   # 요청을 허용할 화면(React) 주소. 쉼표로 여러 개, 끝에 / 붙이지 않음
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
