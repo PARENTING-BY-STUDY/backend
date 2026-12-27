@@ -204,6 +204,11 @@ class EssaySubmissionIntegrationTest {
                 mapper.createObjectNode().put("answer", answer));
     }
 
+    private int goldBalance() {
+        return jdbc.queryForObject(
+                "SELECT gold_balance FROM tbl_member WHERE member_id = ?", Integer.class, MEMBER);
+    }
+
     private int resultCount() {
         return jdbc.queryForObject(
                 "SELECT count(*) FROM tbl_action_result WHERE slot_id = ?",
@@ -213,6 +218,7 @@ class EssaySubmissionIntegrationTest {
     // 같은 요청을 다시 보내도 행동칸 보상과 채점은 한 번만 처리한다. (ACT-API-005)
     @Test
     void completesCorrectEssayOnceAndReplaysResponse() {
+        int beforeGold = goldBalance();
         UUID key = UUID.randomUUID();
         when(ai.grade(any(EssayGradingRequest.class)))
                 .thenReturn(new EssayGradingResponse("4951", true, "고유 식별을 설명함"));
@@ -231,12 +237,13 @@ class EssaySubmissionIntegrationTest {
         assertThat(body.path("completed").asBoolean()).isTrue();
         assertThat(body.path("nextQuestion").isNull()).isTrue();
         assertThat(body.has("gradingStatus")).isFalse();
+        assertThat(goldBalance()).isEqualTo(beforeGold + 100);
         assertThat(resultCount()).isOne();
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM tbl_action_result
                 WHERE slot_id = ? AND knowledge_delta = 3 AND logic_delta = 2
                   AND sensitivity_delta = 2 AND stress_delta = -15
-                  AND perfect_bonus_awarded = false
+                  AND gold_earned = 100 AND perfect_bonus_awarded = false
                 """, Integer.class, SLOT)).isOne();
 
         assertConflict(() -> answer(key, "변경한 답안"), ErrorCode.IDEMPOTENCY_KEY_REUSED);
@@ -295,6 +302,7 @@ class EssaySubmissionIntegrationTest {
 
     @Test
     void rollsBackFinishedEssayAndRetriesWithoutCallingAiAgain() {
+        int beforeGold = goldBalance();
         UUID key = UUID.randomUUID();
         when(ai.grade(any(EssayGradingRequest.class)))
                 .thenReturn(new EssayGradingResponse("4951", true, "고유 식별을 설명함"));
@@ -311,6 +319,7 @@ class EssaySubmissionIntegrationTest {
         assertThatThrownBy(() -> answer(key, ANSWER))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("최종 저장 실패 재현");
+        assertThat(goldBalance()).isEqualTo(beforeGold);
         assertThat(state()).isNull();
         assertThat(resultCount()).isZero();
         assertThat(mapper.readTree(basis()).path("pendingEssayGrade").isObject()).isTrue();
@@ -318,6 +327,7 @@ class EssaySubmissionIntegrationTest {
         var retry = answer(key, ANSWER);
         assertThat(retry.getStatusCode().value()).isEqualTo(200);
         assertThat(retry.getBody().path("stats").path("stress").asInt()).isEqualTo(35);
+        assertThat(goldBalance()).isEqualTo(beforeGold + 100);
         assertThat(resultCount()).isOne();
         verify(ai, times(1)).grade(any(EssayGradingRequest.class));
     }

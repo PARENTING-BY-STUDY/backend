@@ -139,6 +139,50 @@ class MultipleChoiceAnswerIntegrationTest {
                 """, Integer.class, GAME_ID)).isZero();
     }
 
+    // 시작 후 감정이 회복돼도 시작 당시 우울 감액을 유지한다. (ACT-API-008)
+    @Test
+    void halvesRoundedGoldWhenDepressionEndsAfterQuizStart() throws Exception {
+        String token = sessions.issue(MEMBER_ID);
+        int before = jdbc.queryForObject(
+                "SELECT gold_balance FROM tbl_member WHERE member_id = ?", Integer.class, MEMBER_ID);
+        jdbc.update("""
+                UPDATE tbl_emotion_assessment
+                SET emotion_code = 'DEPRESSED', assessed_at = CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                WHERE emotion_assessment_id = (
+                    SELECT start_emotion_id FROM tbl_action_slot WHERE slot_id = ?
+                )
+                """, ATTEMPT_ID);
+
+        mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4951L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49511\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(true));
+
+        // 최신 감정과 행동칸에 연결된 시작 감정을 서로 다른 기록으로 둔다.
+        jdbc.update("""
+                INSERT INTO tbl_emotion_assessment (
+                    emotion_assessment_id, daughter_id, emotion_code, game_year, game_month
+                ) VALUES (4213, ?, 'NEUTRAL', 1, 1)
+                """, GAME_ID);
+
+        mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4952L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49521\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(false));
+        mvc.perform(answerRequest(token, GAME_ID, ATTEMPT_ID, 4953L,
+                        UUID.randomUUID().toString(), "{\"choiceId\":\"49533\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.completed").value(true));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT gold_earned FROM tbl_action_result WHERE slot_id = ?",
+                Integer.class, ATTEMPT_ID)).isEqualTo(34);
+        assertThat(jdbc.queryForObject(
+                "SELECT gold_balance FROM tbl_member WHERE member_id = ?",
+                Integer.class, MEMBER_ID)).isEqualTo(before + 34);
+    }
+
     @Test
     void finishesMultipleChoiceIncludingLastCorrectAnswer() throws Exception {
         String token = sessions.issue(MEMBER_ID);

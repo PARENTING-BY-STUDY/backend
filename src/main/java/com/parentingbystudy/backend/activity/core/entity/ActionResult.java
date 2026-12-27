@@ -60,7 +60,7 @@ public class ActionResult {
     public static ActionResult createQuizResult(
             Long slotId, short knowledgeDelta, short logicDelta,
             short agilityDelta, short sensitivityDelta, short stressDelta,
-            boolean perfectBonusAwarded, Instant appliedAt) {
+            boolean perfectBonusAwarded, int goldEarned, Instant appliedAt) {
 
         ActionResult result = new ActionResult(slotId, stressDelta, (short) 0, appliedAt);
         result.knowledgeDelta = knowledgeDelta;
@@ -68,6 +68,7 @@ public class ActionResult {
         result.agilityDelta = agilityDelta;
         result.sensitivityDelta = sensitivityDelta;
         result.perfectBonusAwarded = perfectBonusAwarded;
+        result.goldEarned = goldEarned;
         return result;
     }
 }
