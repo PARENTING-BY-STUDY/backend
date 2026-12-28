@@ -1,0 +1,41 @@
+package com.parentingbystudy.backend.learning.content.service;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+// 문답 칸의 글을 카드 앞면·뒷면으로 나누는 규칙 (AI-API-003)
+class FlashcardTextTest {
+
+    @Test
+    void splitsQuestionAndAnswer() {
+        assertCard("광합성 장소 → 엽록체", "광합성 장소", "엽록체");
+        assertCard("  ATP란? -> 에너지 저장 물질이다.  ", "ATP란?", "에너지 저장 물질이다.");
+        assertCard("Q: 물질대사란? → A: 모든 화학 반응이다.", "물질대사란?", "모든 화학 반응이다.");
+        assertCard("Q: 물질대사란?\nA: 모든 화학 반응이다.", "물질대사란?", "모든 화학 반응이다.");
+        assertCard("Q. 물질대사란? A. 모든 화학 반응이다.", "물질대사란?", "모든 화학 반응이다.");
+        assertCard("물질대사란?\n모든 화학 반응이다.", "물질대사란?", "모든 화학 반응이다.");
+    }
+
+    // 화살표가 여러 개여도 질문과 답의 내용이 잘리지 않아야 한다.
+    @Test
+    void keepsArrowsInsideQuestionOrAnswer() {
+        assertCard("ADP → ATP 반응의 이름은? → 인산화", "ADP → ATP 반응의 이름은?", "인산화");
+        assertCard("세포 호흡 순서 → 해당 과정 → TCA 회로", "세포 호흡 순서", "해당 과정 → TCA 회로");
+    }
+
+    // 답이나 질문을 지어낼 수 없으므로 카드로 만들지 않는다.
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "구분 기호가 없는 글", "질문만 있음? →", "→ 답만 있음", "Q: → A:", "Q: 질문 → A:"})
+    void skipsTextThatCannotBeSplit(String content) {
+        assertEquals(Optional.empty(), FlashcardText.parse(content));
+    }
+
+    private static void assertCard(String content, String term, String meaning) {
+        assertEquals(Optional.of(new FlashcardText(term, meaning)), FlashcardText.parse(content));
+    }
+}
