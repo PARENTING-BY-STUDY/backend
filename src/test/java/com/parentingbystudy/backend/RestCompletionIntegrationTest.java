@@ -428,6 +428,129 @@ class RestCompletionIntegrationTest {
                 Integer.class, GAME_ID)).isEqualTo(1);
     }
 
+    @Test
+    void decidesEndingAfterCompletingLastRestSlotOfFinalMonth() throws Exception {
+        moveToFinalMonth();
+        // 스트레스가 최대(200)였어도 휴식하면 165로 내려가므로, 남은 칸이 있으면 육성을 계속한다.
+        setStats(75, 200);
+        String token = sessions.issue(MEMBER_ID);
+
+        mvc.perform(restRequest(token, GAME_ID, SLOT_ID, newKey()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stress").value(165));
+        assertThat(lifecycleState()).isEqualTo("RAISING");
+        assertThat(endingCount()).isZero();
+
+        // 마지막 칸까지 마치면 엔딩을 정하고 육성을 끝낸다. (END-API-001)
+        String finalSlotKey = newKey();
+        mvc.perform(restRequest(token, GAME_ID, 9405L, finalSlotKey))
+                .andExpect(status().isOk());
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+
+        // 같은 요청을 다시 보내도 처음 결과만 돌려주고 엔딩은 하나뿐이다.
+        mvc.perform(restRequest(token, GAME_ID, 9405L, finalSlotKey))
+                .andExpect(status().isOk());
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void cancelsRestWhenEndingFails() throws Exception {
+        moveToFinalMonth();
+        setStats(75, 80);
+        String token = sessions.issue(MEMBER_ID);
+        mvc.perform(restRequest(token, GAME_ID, SLOT_ID, newKey()))
+                .andExpect(status().isOk());
+        // 엔딩 목록을 비워 판정이 실패하는 상황을 만든다.
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
+
+        String key = newKey();
+        mvc.perform(restRequest(token, GAME_ID, 9405L, key))
+                .andExpect(status().isInternalServerError());
+
+        // 칸만 완료되고 엔딩은 없는 상태가 남지 않도록 휴식 보상과 칸 완료까지 모두 취소된다.
+        assertThat(jdbc.queryForObject(
+                "SELECT status_code FROM tbl_action_slot WHERE slot_id = 9405",
+                String.class)).isEqualTo("NOT_STARTED");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tbl_action_result WHERE slot_id = 9405",
+                Integer.class)).isZero();
+        // 앞 칸의 휴식(80 → 45)만 남고 이번 휴식의 감소는 취소된다.
+        assertThat(jdbc.queryForObject(
+                "SELECT stress FROM tbl_daughter WHERE daughter_id = ?",
+                Integer.class, GAME_ID)).isEqualTo(45);
+        assertThat(lifecycleState()).isEqualTo("RAISING");
+        assertThat(endingCount()).isZero();
+
+        // 원인이 해결되면 같은 키로 다시 보내 정상적으로 끝낼 수 있다.
+        insertEndingCatalog();
+        mvc.perform(restRequest(token, GAME_ID, 9405L, key))
+                .andExpect(status().isOk());
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    // 딸과 이번 달 일정을 육성의 마지막 달인 6년 차 12월로 옮기고, 세 번째 칸을 휴식으로 추가한다.
+    private void moveToFinalMonth() {
+        jdbc.update("""
+            UPDATE tbl_daughter
+            SET current_game_year = 6, current_game_month = 12
+            WHERE daughter_id = ?
+            """, GAME_ID);
+
+        jdbc.update("""
+            UPDATE tbl_month_plan
+            SET game_year = 6, game_month = 12
+            WHERE month_plan_id = 9302
+            """);
+
+        jdbc.update("""
+            INSERT INTO tbl_action_slot (
+                slot_id, month_plan_id, slot_no,
+                activity_type, status_code
+            )
+            VALUES (9405, 9302, 3, 'REST', 'NOT_STARTED')
+            """);
+
+        // 다른 테스트가 남긴 엔딩 목록에 영향받지 않도록 비우고 새로 넣는다.
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
+        insertEndingCatalog();
+    }
+
+    // 엔딩 판정에 필요한 엔딩 10종
+    private void insertEndingCatalog() {
+        jdbc.update("""
+            INSERT INTO tbl_ending_catalog (
+                ending_id, ending_code, ending_name,
+                grade_code, priority, access_code
+            )
+            VALUES (1, 'DEMON_KING', '마왕', 'S', 0, 'PAID'),
+                   (2, 'QUEEN', '여왕', 'S', 1, 'PAID'),
+                   (3, 'ROYAL_MAGE', '왕궁마법사', 'A', 2, 'PAID'),
+                   (4, 'CHANCELLOR', '재상', 'A', 3, 'PAID'),
+                   (5, 'JUDGE', '재판관', 'B', 4, 'PAID'),
+                   (6, 'KNIGHT', '기사', 'C', 5, 'PAID'),
+                   (7, 'WRITER', '작가', 'D', 6, 'FREE'),
+                   (8, 'TUTOR', '가정교사', 'D', 7, 'FREE'),
+                   (9, 'FARMER', '농부', 'E', 8, 'FREE'),
+                   (10, 'UNEMPLOYED', '무직', 'F', 9, 'FREE')
+            """);
+    }
+
+    // 딸의 상태. 육성 중이면 RAISING, 엔딩이 정해지면 ENDED
+    private String lifecycleState() {
+        return jdbc.queryForObject(
+                "SELECT lifecycle_state FROM tbl_daughter WHERE daughter_id = ?",
+                String.class, GAME_ID);
+    }
+
+    // 이 딸에게 기록된 엔딩 수
+    private int endingCount() {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tbl_daughter_ending WHERE daughter_id = ?",
+                Integer.class, GAME_ID);
+    }
+
     private void setStats(int affection, int stress) {
         jdbc.update("""
                 UPDATE tbl_daughter
