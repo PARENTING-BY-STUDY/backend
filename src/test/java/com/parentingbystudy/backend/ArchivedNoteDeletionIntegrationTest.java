@@ -15,7 +15,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -94,6 +96,25 @@ class ArchivedNoteDeletionIntegrationTest {
     }
 
     @Test
+    void retryWithSameKeyReturnsFirstSuccess() throws Exception {
+        // 삭제는 됐지만 응답을 받지 못한 화면이 같은 키로 다시 보내면 404가 아니라 처음과 같은 204를 받는다.
+        String key = UUID.randomUUID().toString();
+        deleteNote(1, "11", key).andExpect(status().isNoContent()).andExpect(content().string(""));
+        deleteNote(1, "11", key).andExpect(status().isNoContent()).andExpect(content().string(""));
+        // 회원 2의 보관 노트는 재시도에도 그대로 남는다.
+        assertThat(jdbc.queryForList("SELECT archived_note_id FROM tbl_archived_note", Long.class)).containsExactly(21L);
+
+        // 새 키는 새 요청이므로 이미 삭제한 노트로 알린다.
+        deleteNote(1, "11", UUID.randomUUID().toString())
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.businessCode").value("ARCHIVED_NOTE_NOT_FOUND"));
+        // 한 번 쓴 키로 다른 노트를 지우려는 요청은 거절한다.
+        deleteNote(1, "999", key)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
+    }
+
+    @Test
     void concurrentDeletionsSucceedOnlyOnce() throws Exception {
         int materials = count("tbl_member_material");
         // 한 번 로그인한 화면에서 삭제 버튼을 연달아 누른 상황이다. 새로 로그인하면 이전 로그인이 풀리므로 토큰은 하나만 쓴다.
@@ -137,6 +158,39 @@ class ArchivedNoteDeletionIntegrationTest {
         assertThat(count("tbl_note_block_evidence")).isEqualTo(1);
     }
 
+    @Test
+    void concurrentDeletionsWithSameKeySucceedOnlyOnce() throws Exception {
+        String token = sessions.issue(1L);
+        String key = UUID.randomUUID().toString();
+        Callable<Integer> request = () -> mvc.perform(delete("/v1/archived-notes/11")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header("Idempotency-Key", key)).andReturn().getResponse().getStatus();
+        var executor = Executors.newFixedThreadPool(2);
+        var finished = new ExecutorCompletionService<Integer>(executor);
+        // 보관 기록을 테스트가 먼저 잠가, 키를 차지한 요청이 삭제 직전에 멈춰 있게 한다.
+        try (var blocker = jdbc.getDataSource().getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var statement = blocker.createStatement()) {
+                statement.execute("SELECT 1 FROM tbl_archived_note WHERE archived_note_id = 11 FOR UPDATE");
+                finished.submit(request);
+                finished.submit(request);
+                // 나중 요청은 기다리지 않고 바로 거절된다. 처리 중인 같은 키는 409로 응답하는 것이 공통 규칙이다.
+                var rejected = finished.poll(20, TimeUnit.SECONDS);
+                assertThat(rejected).isNotNull();
+                assertThat(rejected.get()).isEqualTo(409);
+            } finally {
+                blocker.rollback(); // 잠금을 풀면 먼저 온 삭제가 이어서 실행된다.
+            }
+            var succeeded = finished.poll(20, TimeUnit.SECONDS);
+            assertThat(succeeded).isNotNull();
+            assertThat(succeeded.get()).isEqualTo(204);
+        } finally {
+            executor.shutdownNow();
+        }
+        // 거절된 쪽이 같은 키로 다시 보내면 처음 성공 결과를 받는다.
+        assertThat(request.call()).isEqualTo(204);
+    }
+
     // 두 삭제가 모두 잠금을 기다릴 때까지 확인한다. 20초 안에 그렇게 되지 않으면 실패로 끝낸다.
     private void waitUntilTwoDeletionsAreBlocked() throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -168,6 +222,13 @@ class ArchivedNoteDeletionIntegrationTest {
     private ResultActions deleteNote(long memberId, String archivedNoteId) throws Exception {
         return mvc.perform(delete("/v1/archived-notes/" + archivedNoteId)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + sessions.issue(memberId)));
+    }
+
+    // 요청 키를 함께 보내는 삭제 요청
+    private ResultActions deleteNote(long memberId, String archivedNoteId, String key) throws Exception {
+        return mvc.perform(delete("/v1/archived-notes/" + archivedNoteId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + sessions.issue(memberId))
+                .header("Idempotency-Key", key));
     }
 
     // 테이블에 남아 있는 줄 수를 센다.
