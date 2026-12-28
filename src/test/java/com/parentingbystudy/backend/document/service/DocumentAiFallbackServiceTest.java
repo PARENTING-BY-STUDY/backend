@@ -4,6 +4,7 @@ import com.parentingbystudy.backend.document.repository.DocumentAiFallbackReposi
 import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.learning.content.service.FlashcardCreationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,6 +59,6 @@ class DocumentAiFallbackServiceTest {
     private DocumentAiFallbackService service(int retries) {
         return new DocumentAiFallbackService(mock(SourceProcessingAttemptRepository.class),
                 mock(DocumentAiFallbackRepository.class), Clock.systemUTC(), retries,
-                mock(ApplicationEventPublisher.class));
+                mock(ApplicationEventPublisher.class), mock(FlashcardCreationService.class));
     }
 }

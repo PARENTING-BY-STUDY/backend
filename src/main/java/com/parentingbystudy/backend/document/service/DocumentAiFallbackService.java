@@ -7,6 +7,7 @@ import com.parentingbystudy.backend.document.repository.DocumentAiFallbackReposi
 import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.learning.content.service.FlashcardCreationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -42,6 +43,7 @@ public class DocumentAiFallbackService {
     private final Clock clock;
     private final int maxRetries;
     private final ApplicationEventPublisher events;
+    private final FlashcardCreationService flashcards;
 
     public record DocumentReady(long sourceId) {
     }
@@ -49,8 +51,10 @@ public class DocumentAiFallbackService {
     public DocumentAiFallbackService(SourceProcessingAttemptRepository attempts,
                                      DocumentAiFallbackRepository fallback, Clock clock,
                                      @Value("${app.ai.max-retries}") int maxRetries,
-                                     ApplicationEventPublisher events) {
+                                     ApplicationEventPublisher events,
+                                     FlashcardCreationService flashcards) {
         this.events = events;
+        this.flashcards = flashcards;
         this.attempts = attempts;
         this.fallback = fallback;
         this.clock = clock;
@@ -86,6 +90,9 @@ public class DocumentAiFallbackService {
         // 재시도할지 판단할 때 쓰는 실패 코드. 처음에는 AI 서버가 DB에 저장한 값을 쓴다.
         String failureCode = attempt.getFailureCode();
         if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
+            // AI가 저장한 정리 노트의 문답으로 플래시카드를 만든다. (AI-API-003, 기획서 6-1)
+            // 아래 검증이 카드 수도 세므로 반드시 검증보다 먼저 실행한다.
+            flashcards.createFromNotes(sourceId);
             // 문항별 재생성은 AI-API-003에서 끝낸다. 여기서는 저장된 결과로 실제 편성 가능 여부만 확인한다.
             var reason = findValidationFailure(sourceId);
             if (reason.isPresent()) {
