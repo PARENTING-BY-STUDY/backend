@@ -7,12 +7,11 @@ import com.parentingbystudy.backend.debug.dto.request.DebugFestivalRunRequest;
 import com.parentingbystudy.backend.debug.dto.response.DebugFestivalRunResponse;
 import com.parentingbystudy.backend.debug.entity.DebugAdjustment;
 import com.parentingbystudy.backend.debug.repository.DebugAdjustmentRepository;
-import com.parentingbystudy.backend.festival.bracket.service.FestivalBracketService;
-import com.parentingbystudy.backend.festival.content.service.FestivalContentGenerationStarter;
 import com.parentingbystudy.backend.festival.core.entity.Festival;
 import com.parentingbystudy.backend.festival.core.entity.FestivalContentState;
 import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
 import com.parentingbystudy.backend.festival.core.service.FestivalConstants;
+import com.parentingbystudy.backend.festival.core.service.FestivalStartService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
@@ -42,8 +41,7 @@ public class DebugFestivalRunService {
 
     private final DaughterService daughterService;
     private final FestivalRepository festivalRepository;
-    private final FestivalBracketService festivalBracketService;
-    private final FestivalContentGenerationStarter contentGenerationStarter;
+    private final FestivalStartService festivalStartService;
     private final DebugAdjustmentRepository adjustmentRepository;
     private final IdempotencyService idempotencyService;
     private final ResourceAccessService resourceAccessService;
@@ -103,27 +101,8 @@ public class DebugFestivalRunService {
         }
 
         Festival created = Festival.startSelection(gameId, year, request.eventKind(), FestivalContentState.PENDING);
-        Festival saved = festivalRepository.saveAndFlush(created);
-        if (saved.getFestivalId() == null) {
-            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
-        }
-
-        // 일반 수확제 종목 선택과 동일하게 대진 생성(FES-API-009)과 선택 종목 문항 생성(AI-API-004)을 시작한다. (DBG-API-004)
-        festivalBracketService.generateBracket(saved.getFestivalId());
-
-        FestivalContentState startedState = contentGenerationStarter.startGeneration(
-                saved.getFestivalId(),
-                gameId,
-                year,
-                request.eventKind()
-        );
-        FestivalContentState finalContentState = startedState != null
-                ? startedState
-                : FestivalContentState.PENDING;
-
-        if (finalContentState != saved.getContentState()) {
-            saved = festivalRepository.save(saved.selectEvent(request.eventKind(), finalContentState));
-        }
+        // 일반 수확제 종목 선택과 같은 절차로 대진과 문항 생성을 시작한다. (DBG-API-004)
+        Festival saved = festivalStartService.start(festivalRepository.saveAndFlush(created));
 
         DebugFestivalRunResponse response = DebugFestivalRunResponse.inProgress(request.eventKind());
         String afterValue = mapper.writeValueAsString(FestivalSnapshot.from(saved));
