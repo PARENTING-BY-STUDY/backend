@@ -348,6 +348,83 @@ class FlashcardSubmissionIntegrationTest {
     }
 
     @Test
+    void decidesEndingWhenLastSlotOfFinalMonthIsCompleted() throws Exception {
+        moveToFinalMonth();
+        startLastSlot();
+        // 앞의 두 칸만 마친 상태에서는 아직 엔딩을 정하지 않는다.
+        assertThat(lifecycleState()).isEqualTo("RAISING");
+        assertThat(endingCount()).isZero();
+
+        String key = key();
+        submit(83, key, cards("PASS", "PASS", "PASS")).andExpect(status().isOk());
+
+        // 다음 달이 없으므로 날짜는 그대로 두고, 엔딩을 정한 뒤 육성을 끝낸다. (END-API-001)
+        assertThat(slotStatus(83)).isEqualTo("COMPLETED");
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+        assertThat(gameYear()).isEqualTo(6);
+        assertThat(gameMonth()).isEqualTo(12);
+
+        // 응답을 받지 못해 같은 요청을 다시 보내도 처음 결과만 돌려주고 엔딩은 하나뿐이다.
+        submit(83, key, cards("PASS", "PASS", "PASS")).andExpect(status().isOk());
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void decidesEndingImmediatelyWhenStressIsAtMaximumInFinalMonth() throws Exception {
+        moveToFinalMonth();
+        jdbc.update("UPDATE tbl_daughter SET stress = 200 WHERE daughter_id = 11");
+
+        submit(81, key(), cards("PASS", "PASS", "PASS")).andExpect(status().isOk());
+
+        // 스트레스가 최대이면 남은 칸을 기다리지 않고 바로 엔딩을 정한다. 퀴즈와 같은 규칙이다.
+        assertThat(slotStatus(81)).isEqualTo("COMPLETED");
+        assertThat(slotStatus(82)).isEqualTo("NOT_STARTED");
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentLastSubmissionsDecideEndingOnlyOnce() throws Exception {
+        moveToFinalMonth();
+        startLastSlot();
+        // 마지막 칸을 서로 다른 키로 동시에 제출해도 한 요청만 성공하고 엔딩은 하나만 기록된다.
+        Callable<Integer> request = () -> submit(83, key(), cards("PASS", "PASS", "PASS")).andReturn().getResponse().getStatus();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(request);
+            var second = executor.submit(request);
+            assertThat(new int[]{first.get(), second.get()}).containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void cancelsWholeSubmissionWhenEndingFails() throws Exception {
+        moveToFinalMonth();
+        startLastSlot();
+        // 엔딩 목록을 비워 판정이 실패하는 상황을 만든다.
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
+        String key = key();
+
+        submit(83, key, cards("SAVE", "PASS", "PASS")).andExpect(status().isInternalServerError());
+
+        // 칸만 완료되고 엔딩은 없는 상태가 남지 않도록 제출 전체가 취소된다.
+        assertThat(slotStatus(83)).isEqualTo("IN_PROGRESS");
+        assertThat(number("SELECT count(*) FROM tbl_slot_flashcard WHERE slot_id = 83 AND choice_code IS NOT NULL")).isZero();
+        assertThat(number("SELECT count(*) FROM tbl_saved_flashcard")).isZero();
+        assertThat(number("SELECT count(*) FROM tbl_action_result WHERE slot_id = 83")).isZero();
+        assertThat(lifecycleState()).isEqualTo("RAISING");
+        assertThat(endingCount()).isZero();
+
+        // 원인이 해결되면 같은 키로 다시 보내 정상적으로 끝낼 수 있다.
+        insertEndingCatalog();
+        submit(83, key, cards("SAVE", "PASS", "PASS")).andExpect(status().isOk());
+        assertThat(lifecycleState()).isEqualTo("ENDED");
+        assertThat(endingCount()).isEqualTo(1);
+    }
+
+    @Test
     void concurrentSubmissionsWithSameKeyAreAppliedOnce() throws Exception {
         startLastSlotWithFirstReward();
         int knowledgeBefore = knowledge();
@@ -450,6 +527,33 @@ class FlashcardSubmissionIntegrationTest {
         open(83);
     }
 
+    // 딸과 이번 달 일정을 육성의 마지막 달인 6년 차 12월로 옮긴다.
+    private void moveToFinalMonth() {
+        jdbc.update("UPDATE tbl_daughter SET current_game_year = 6, current_game_month = 12 WHERE daughter_id = 11");
+        jdbc.update("UPDATE tbl_month_plan SET game_year = 6, game_month = 12 WHERE month_plan_id = 71");
+        jdbc.update("UPDATE tbl_emotion_assessment SET game_year = 6, game_month = 12 WHERE emotion_assessment_id = 15");
+        // 다른 테스트가 남긴 엔딩 목록에 영향받지 않도록 비우고 새로 넣는다.
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
+        insertEndingCatalog();
+    }
+
+    // 엔딩 판정에 필요한 엔딩 10종
+    private void insertEndingCatalog() {
+        jdbc.update("""
+                INSERT INTO tbl_ending_catalog(ending_id, ending_code, ending_name, grade_code, priority, access_code)
+                VALUES (1, 'DEMON_KING', '마왕', 'S', 0, 'PAID'),
+                       (2, 'QUEEN', '여왕', 'S', 1, 'PAID'),
+                       (3, 'ROYAL_MAGE', '왕궁마법사', 'A', 2, 'PAID'),
+                       (4, 'CHANCELLOR', '재상', 'A', 3, 'PAID'),
+                       (5, 'JUDGE', '재판관', 'B', 4, 'PAID'),
+                       (6, 'KNIGHT', '기사', 'C', 5, 'PAID'),
+                       (7, 'WRITER', '작가', 'D', 6, 'FREE'),
+                       (8, 'TUTOR', '가정교사', 'D', 7, 'FREE'),
+                       (9, 'FARMER', '농부', 'E', 8, 'FREE'),
+                       (10, 'UNEMPLOYED', '무직', 'F', 9, 'FREE')
+                """);
+    }
+
     // 카드 49장(101-149번)을 오래된 순서로 미리 보관한다.
     private void fillBoxWithFortyNineCards() {
         jdbc.update("""
@@ -500,6 +604,16 @@ class FlashcardSubmissionIntegrationTest {
 
     private String planState() {
         return jdbc.queryForObject("SELECT plan_state FROM tbl_month_plan WHERE month_plan_id = 71", String.class);
+    }
+
+    // 딸의 상태. 육성 중이면 RAISING, 엔딩이 정해지면 ENDED
+    private String lifecycleState() {
+        return jdbc.queryForObject("SELECT lifecycle_state FROM tbl_daughter WHERE daughter_id = 11", String.class);
+    }
+
+    // 이 딸에게 기록된 엔딩 수
+    private int endingCount() {
+        return number("SELECT count(*) FROM tbl_daughter_ending WHERE daughter_id = 11");
     }
 
     private int gameYear() {
