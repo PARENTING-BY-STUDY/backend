@@ -16,6 +16,7 @@ import com.parentingbystudy.backend.schedule.repository.MonthPlanRepository;
 import com.parentingbystudy.backend.activity.care.dto.response.RestCompletionResponse;
 import com.parentingbystudy.backend.activity.core.entity.ActionResult;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService.StatChangeResult;
+import com.parentingbystudy.backend.ending.service.EndingService;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
@@ -27,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +36,11 @@ public class RestCompletionService {
     private static final int RESTS_PER_AFFECTION_BONUS = 3;
     private static final int AFFECTION_BONUS = 1;
     private static final int REST_STRESS_DELTA = -35;
+    // 육성의 마지막 달(6년 차 12월). 다음 달이 없으므로 월간 전환 대신 엔딩을 판정한다. (END-API-001)
+    private static final int FINAL_YEAR = 6;
+    private static final int FINAL_MONTH = 12;
+    // 한 달에 편성하는 행동칸 수
+    private static final int MONTH_SLOT_COUNT = 3;
 
     private final ActionSlotRepository actionSlotRepository;
     private final ActionResultRepository actionResultRepository;
@@ -42,6 +49,7 @@ public class RestCompletionService {
     private final IdempotencyService idempotencyService;
     private final ResourceAccessService resourceAccessService;
     private final MonthCompletionService monthCompletionService;
+    private final EndingService endingService;
     private final Clock clock;
 
     /**
@@ -100,14 +108,7 @@ public class RestCompletionService {
         // 첫 행동칸을 완료하는 경우 해당 월의 일정 편성을 잠근다. (SCH-API-001)
         validatedSlot.monthPlan().startIfPlanning();
         validatedSlot.slot().completeRest(validatedSlot.initialStress());
-        // 행동칸 완료 후 월간 진행 전환 조건을 확인한다. (SCH-API-002)
-        monthCompletionService.handleActionCompletion(
-                memberId,
-                gameId,
-                validatedSlot.monthPlan().getGameYear(),
-                validatedSlot.monthPlan().getGameMonth(),
-                slotId
-        );
+        finishMonthIfCompleted(memberId, gameId, slotId, validatedSlot.monthPlan());
 
         return new RestCompletionResponse(
                 result.affection(),
@@ -115,6 +116,41 @@ public class RestCompletionService {
                 result.affectionDelta(),
                 result.stressDelta()
         );
+    }
+
+    // 이번 달의 행동칸을 모두 마쳤으면 다음 달로 넘어가고, 마지막 달이면 엔딩을 판정한다.
+    private void finishMonthIfCompleted(
+            long memberId, long gameId, long slotId, MonthPlan monthPlan) {
+
+        // 월간 전환 기능은 6년 차 12월을 처리하지 않고 그냥 끝낸다.
+        // 여기서 엔딩을 판정하지 않으면 행동칸은 다 끝났는데 딸은 계속 "육성 중"으로 남는다. (END-API-001)
+        if (monthPlan.getGameYear() == FINAL_YEAR
+                && monthPlan.getGameMonth() == FINAL_MONTH) {
+            // 휴식은 스트레스를 낮추므로 "스트레스 최대" 조건은 필요 없고, 세 칸을 모두 마쳤는지만 본다.
+            if (isEverySlotCompleted(monthPlan.getMonthPlanId())) {
+                endingService.decideEnding(memberId, gameId);
+            }
+            return;
+        }
+
+        // 행동칸 완료 후 월간 진행 전환 조건을 확인한다. (SCH-API-002)
+        monthCompletionService.handleActionCompletion(
+                memberId,
+                gameId,
+                monthPlan.getGameYear(),
+                monthPlan.getGameMonth(),
+                slotId
+        );
+    }
+
+    // 이번 달의 행동칸 3개를 모두 마쳤는지 확인한다. 남은 칸이 있으면 아직 엔딩을 정하지 않는다. (END-API-001)
+    private boolean isEverySlotCompleted(long monthPlanId) {
+        List<ActionSlot> slots =
+                actionSlotRepository.findByMonthPlanIdForUpdate(monthPlanId);
+
+        return slots.size() == MONTH_SLOT_COUNT
+                && slots.stream().allMatch(
+                slot -> slot.getStatus() == ActionSlotStatus.COMPLETED);
     }
 
     /**
