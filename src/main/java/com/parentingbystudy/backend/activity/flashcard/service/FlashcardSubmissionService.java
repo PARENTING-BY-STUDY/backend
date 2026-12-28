@@ -2,6 +2,7 @@ package com.parentingbystudy.backend.activity.flashcard.service;
 
 import com.parentingbystudy.backend.activity.core.entity.ActionSlot;
 import com.parentingbystudy.backend.activity.core.entity.ActionSlotStatus;
+import com.parentingbystudy.backend.activity.core.repository.ActionSlotRepository;
 import com.parentingbystudy.backend.activity.flashcard.dto.request.FlashcardSubmissionRequest;
 import com.parentingbystudy.backend.activity.flashcard.dto.response.FlashcardSubmissionResponse;
 import com.parentingbystudy.backend.activity.flashcard.repository.FlashcardSlotRepository.Subject;
@@ -9,6 +10,7 @@ import com.parentingbystudy.backend.activity.flashcard.repository.FlashcardSubmi
 import com.parentingbystudy.backend.activity.flashcard.service.FlashcardSlotValidationService.LockedSlot;
 import com.parentingbystudy.backend.daughter.core.entity.Daughter;
 import com.parentingbystudy.backend.daughter.core.service.DaughterService;
+import com.parentingbystudy.backend.ending.service.EndingService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.error.ErrorResponse.FieldError;
@@ -17,6 +19,7 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessService;
 import com.parentingbystudy.backend.learning.content.service.FlashcardBoxSaveService;
 import com.parentingbystudy.backend.learning.progress.service.FlashcardRewardService;
+import com.parentingbystudy.backend.schedule.entity.MonthPlan;
 import com.parentingbystudy.backend.schedule.service.MonthCompletionService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +42,11 @@ public class FlashcardSubmissionService {
     private static final String SAVE = "SAVE";
     // 소주제마다 처음 완료할 때 한 번만 주는 지식 보상 (ACT-001)
     private static final int KNOWLEDGE_REWARD = 1;
+    // 육성의 마지막 달(6년 차 12월). 다음 달이 없으므로 월간 전환 대신 엔딩을 판정한다. (END-API-001)
+    private static final int FINAL_YEAR = 6;
+    private static final int FINAL_MONTH = 12;
+    // 한 달에 편성하는 행동칸 수
+    private static final int MONTH_SLOT_COUNT = 3;
 
     private final FlashcardSlotValidationService validationService;
     private final FlashcardSubmissionRepository repository;
@@ -49,12 +57,16 @@ public class FlashcardSubmissionService {
     private final IdempotencyService idempotencyService;
     // 행동칸을 마친 뒤 그 달을 끝낼지 판단하고 다음 달로 넘긴다. (SCH-API-002)
     private final MonthCompletionService monthCompletionService;
+    // 마지막 달을 모두 마쳤을 때 엔딩을 정하고 육성을 끝낸다. (END-API-001)
+    private final EndingService endingService;
+    // 이번 달 행동칸을 모두 마쳤는지 확인할 때 쓴다.
+    private final ActionSlotRepository actionSlotRepository;
     // 행동칸 엔티티를 DB의 최신 값으로 다시 읽을 때 쓴다.
     private final EntityManager entityManager;
     private final Clock clock;
 
     /**
-     * 카드 3장의 선택, 보관, 첫 완료 보상, 행동칸 완료와 월간 전환을 한 트랜잭션에서 처리한다.
+     * 카드 3장의 선택, 보관, 첫 완료 보상, 행동칸 완료와 월간 전환(마지막 달은 엔딩 판정)을 한 트랜잭션에서 처리한다.
      * 같은 요청 키와 같은 선택으로 재시도하면 처음 결과를 반환한다. (ACT-API-001)
      */
     @Transactional
@@ -71,7 +83,7 @@ public class FlashcardSubmissionService {
                         complete(memberId, gameId, slotId, decisions)));
     }
 
-    // 실제 완료 처리. 중간에 실패하면 선택, 보관, 보상, 완료, 월간 전환이 모두 취소된다.
+    // 실제 완료 처리. 중간에 실패하면 선택, 보관, 보상, 완료, 월간 전환(또는 엔딩 판정)이 모두 취소된다.
     // 그래서 "행동칸은 끝났는데 달은 넘어가지 않은" 어중간한 상태가 남지 않고, 회원은 같은 요청을 다시 보낼 수 있다.
     private FlashcardSubmissionResponse complete(long memberId, long gameId, long slotId,
                                                  SortedMap<Long, String> decisions) {
@@ -112,7 +124,7 @@ public class FlashcardSubmissionService {
         // TODO: 소주제 자동 전환이 구현되면 여기에서 월간 전환보다 먼저 연결할지 함께 정한다.
         //  소주제 넘김 자격(같은 소주제 3칸 사용 등)은 다음 소주제로 넘기기와 같은 기준을 쓴다. (SCH-API-002, SCH-API-004)
 
-        // 7. 이번 달의 행동칸을 모두 마쳤으면 다음 달로 넘어간다.
+        // 7. 이번 달의 행동칸을 모두 마쳤으면 다음 달로 넘어간다. 마지막 달이면 엔딩을 판정한다.
         finishMonthIfCompleted(memberId, gameId, locked);
         return new FlashcardSubmissionResponse(knowledgeDelta, 0, keptCards.size());
     }
@@ -125,11 +137,32 @@ public class FlashcardSubmissionService {
         // JPA는 같은 트랜잭션에서 이미 읽은 객체를 다시 쓰기 때문에, 이대로 부르면 월간 전환이 옛 상태를 보고
         // 아직 끝나지 않은 칸으로 판단해 오류 없이 그냥 끝난다. 그래서 먼저 DB의 최신 값으로 다시 읽는다.
         entityManager.refresh(locked.slot());
+        MonthPlan monthPlan = locked.monthPlan();
+
+        // 월간 전환 기능은 6년 차 12월을 처리하지 않고 그냥 끝낸다. 넘어갈 다음 달이 없기 때문이다.
+        // 여기서 엔딩을 판정하지 않으면 행동칸은 다 끝났는데 딸은 계속 "육성 중"으로 남아 더 진행할 수 없다.
+        // 퀴즈로 마지막 칸을 마쳤을 때와 같은 방식이다. (ACT-API-007, END-API-001)
+        if (monthPlan.getGameYear() == FINAL_YEAR && monthPlan.getGameMonth() == FINAL_MONTH) {
+            // 퀴즈와 같은 조건이다. 세 칸을 모두 마쳤거나, 스트레스가 이미 최대(200)라 더 진행할 수 없을 때 끝낸다.
+            // 플래시카드는 스트레스를 바꾸지 않으므로 처음에 잠그며 읽은 값을 그대로 쓴다.
+            if (locked.daughter().stress() == Daughter.MAX_STRESS
+                    || isEverySlotCompleted(monthPlan.getMonthPlanId())) {
+                endingService.decideEnding(memberId, gameId);
+            }
+            return;
+        }
 
         // 연차와 월은 이 행동칸이 속한 일정의 값을 넘긴다. 딸의 현재 연·월과 다르면 전환하지 않아,
         // 늦게 도착한 완료 처리가 엉뚱한 달을 넘기는 일을 막는다.
         monthCompletionService.handleActionCompletion(memberId, gameId,
-                locked.monthPlan().getGameYear(), locked.monthPlan().getGameMonth(), locked.slot().getSlotId());
+                monthPlan.getGameYear(), monthPlan.getGameMonth(), locked.slot().getSlotId());
+    }
+
+    // 이번 달의 행동칸 3개를 모두 마쳤는지 확인한다. 남은 칸이 있으면 아직 엔딩을 정하지 않는다. (END-API-001)
+    private boolean isEverySlotCompleted(long monthPlanId) {
+        List<ActionSlot> slots = actionSlotRepository.findByMonthPlanIdForUpdate(monthPlanId);
+        return slots.size() == MONTH_SLOT_COUNT
+                && slots.stream().allMatch(slot -> slot.getStatus() == ActionSlotStatus.COMPLETED);
     }
 
     // 상한 때문에 실제로 오르지 않아도 지급한 것으로 기록해 이후 다시 주지 않는다. (ACT-001)
