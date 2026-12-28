@@ -56,6 +56,10 @@ public class FestivalContentRunService {
                 continue;
             }
             retryAtByFestivalId.remove(target.festivalId());
+            // 앞선 생성을 기다리는 동안 교체되거나 끝난 수확제에는 AI를 호출하지 않는다. (DBG-API-004)
+            if (!generationRepository.findTargets().contains(target)) {
+                continue;
+            }
             try {
                 run(target);
             } catch (RuntimeException exception) {

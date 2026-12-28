@@ -8,6 +8,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.parentingbystudy.backend.debug.dto.request.DebugFestivalRunRequest;
+import com.parentingbystudy.backend.debug.service.DebugFestivalRunService;
 import com.parentingbystudy.backend.festival.bracket.service.FestivalBracketService;
 import com.parentingbystudy.backend.festival.core.entity.FestivalEventKind;
 import com.parentingbystudy.backend.festival.core.service.FestivalSelectionService;
@@ -84,6 +86,8 @@ class FestivalContentGenerationIntegrationTest {
     private FestivalSelectionService selectionService;
     @Autowired
     private FestivalContentRetryService retryService;
+    @Autowired
+    private DebugFestivalRunService debugRunService;
     @Autowired
     private FestivalBracketService bracketService;
     @Autowired
@@ -254,6 +258,33 @@ class FestivalContentGenerationIntegrationTest {
         runService.runPending();
 
         assertThat(questionCount(match)).isZero();
+    }
+
+    @Test
+    @DisplayName("AI 응답을 기다리는 동안 디버그로 종목을 바꾸면 새 종목의 문제만 저장한다")
+    void storesOnlyNewEventAfterDebugReplacement() {
+        learn(2, 4, secondSubtopic, "COMPLETED");
+        given(client.generate(any())).willAnswer(invocation -> {
+            debugRunService.runFestival(member, game, UUID.randomUUID().toString(),
+                    new DebugFestivalRunRequest(FestivalEventKind.PINPOINT));
+            return response(FestivalEventKind.SPEED_BELL, content(FestivalEventKind.SPEED_BELL));
+        }).willReturn(response(FestivalEventKind.PINPOINT, content(FestivalEventKind.PINPOINT)));
+        selectionService.selectEvent(member, game, 2, "SPEED_BELL");
+        long replacedMatch = currentMatch();
+
+        runService.runPending();
+
+        long newMatch = currentMatch();
+        assertThat(newMatch).isNotEqualTo(replacedMatch);
+        assertThat(questionCount(newMatch)).isZero();
+        assertThat(contentState()).isEqualTo("PROCESSING");
+        assertThat(festivalColumn("content_retry_count")).isEqualTo("0");
+
+        runService.runPending();
+
+        assertThat(contentState()).isEqualTo("COMPLETED");
+        assertThat(questionCount(replacedMatch)).isZero();
+        assertStored(FestivalEventKind.PINPOINT, newMatch);
     }
 
     private List<String> requestedSubtopicIds() {
