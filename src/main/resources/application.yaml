@@ -121,6 +121,15 @@ app:
     # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
     stalled-timeout: 15m
 
+  # 수확제 콘텐츠 생성
+  festival-content:
+    # 문제를 만들어야 하는 수확제를 확인하는 간격
+    check-interval: 5s
+    # AI 서버가 부족한 문항까지 보충하고 응답할 때까지 기다리는 시간
+    read-timeout: 5m
+    # 생성 실패 후 1·2·3번째 재시도까지 기다리는 시간
+    retry-delays: 10s,30s,60s
+
   # 요청을 허용할 화면(React) 주소. 쉼표로 여러 개, 끝에 / 붙이지 않음
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}

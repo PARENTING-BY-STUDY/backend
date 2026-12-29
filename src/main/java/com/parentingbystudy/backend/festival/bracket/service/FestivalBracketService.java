@@ -11,6 +11,7 @@ import com.parentingbystudy.backend.festival.bracket.repository.FestivalEntrantR
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchRepository;
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchSideRepository;
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalOpponentRepository;
+import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
 import com.parentingbystudy.backend.festival.result.entity.FestivalPlace;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -40,6 +41,7 @@ public class FestivalBracketService {
     private final FestivalMatchRepository matchRepository;
     private final FestivalMatchSideRepository matchSideRepository;
     private final FestivalBracketRandomizer randomizer;
+    private final FestivalRepository festivalRepository;
 
     /**
      * 해당 수확제의 8명 대진과 8강 경기를 생성한다 (FES-API-009).
@@ -172,6 +174,9 @@ public class FestivalBracketService {
             if (nextRound.isPresent()) {
                 List<FestivalEntrant> winners = resolveRoundWinners(festivalId, match.getBracketRound(), entrants);
                 createRoundMatches(festivalId, nextRound.get(), winners);
+                // 문제는 경기 단위로 저장하므로 새 경기가 생길 때마다 문제 생성을 시작한다. (AI-API-004)
+                festivalRepository.findById(festivalId)
+                        .ifPresent(festival -> festivalRepository.save(festival.startNextRoundContent()));
             }
         }
 

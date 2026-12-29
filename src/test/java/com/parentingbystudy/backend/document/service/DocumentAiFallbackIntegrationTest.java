@@ -1,5 +1,9 @@
 package com.parentingbystudy.backend.document.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.parentingbystudy.backend.document.entity.FileFormat;
 import com.parentingbystudy.backend.document.entity.Source;
 import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
@@ -10,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -204,18 +209,50 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
     }
 
+    // 소주제가 하나도 없으면 콘텐츠를 다시 만들어도 결과가 같으므로 재시도 없이 바로 끝난다.
     @Test
-    void missingTopicsExhaustRetriesWithoutPublishing() {
+    void missingTopicsFailImmediatelyWithoutRetry() {
         long id = startGeneration();
-        for (int i = 1; i <= 4; i++) {
-            assertEquals(Optional.of(i == 4 ? FAILED : PENDING), service.applyResult(id));
-            assertEquals(FAILED, attempts.findById(id).orElseThrow().getStatusCode());
-            if (i < 4) {
-                id = latest().getSourceAttemptId();
-                finish(id, "COMPLETED");
-            }
+        int before = countAttempts();
+        assertEquals(Optional.of(FAILED), service.applyResult(id));
+        // 새 시도가 등록되지 않았고, 실패 코드와 사유는 DB에 남아 있다.
+        assertEquals(before, countAttempts());
+        assertEquals("AI_INPUT_UNPROCESSABLE", latest().getFailureCode());
+        assertEquals(DocumentAiFallbackService.NO_SUBTOPIC_REASON, latest().getFailureReason());
+    }
+
+    // AI가 "원문 근거 0건"으로 끝낸 422는 다시 해도 같으므로 재시도하지 않는다.
+    // 같은 422라도 AI 결과가 부족했던 경우는 recoverableFailureRetriesUpToThreeTimes에서 재시도를 확인한다.
+    @Test
+    void missingEvidenceFailsImmediatelyWithoutRetry() {
+        long id = startStage("CONTENT_GENERATION");
+        int before = countAttempts();
+        fail(id, "AI_INPUT_UNPROCESSABLE");
+        // 상수 대신 문구를 그대로 적는다. 한쪽 문구만 바뀌면 이 테스트가 실패해 알 수 있다.
+        jdbc.update("UPDATE tbl_source_processing_attempt SET failure_reason = ? WHERE source_attempt_id = ?",
+                "문항을 만들 원문 근거가 없습니다.", id);
+        assertEquals(Optional.of(FAILED), service.applyResult(id));
+        assertEquals(before, countAttempts());
+    }
+
+    // 모르는 실패 코드만 경고 로그를 남기고, 아는 코드와 빈 코드는 남기지 않는지 확인한다.
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN_CODE,true", "AI_SERVICE_UNAVAILABLE,false", "DATABASE_UNAVAILABLE,false",
+            "INVALID_INPUT,false", "AI_INPUT_UNPROCESSABLE,false", ",false"})
+    void warnsOnlyForUnknownFailureCode(String code, boolean warned) {
+        // 서비스가 쓰는 로거에 기록용 목록을 잠시 붙여, 실제로 남긴 로그를 꺼내 본다.
+        var logger = (Logger) LoggerFactory.getLogger(DocumentAiFallbackService.class);
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            fail(indexingId, code);
+            service.applyResult(indexingId);
+        } finally {
+            logger.detachAppender(logs); // 다른 테스트에 영향을 주지 않도록 떼어 낸다.
         }
-        assertEquals(FAILED, latest().getStatusCode());
+        assertEquals(warned, logs.list.stream().anyMatch(event -> event.getLevel() == Level.WARN
+                && event.getFormattedMessage().contains("failureCode=" + code)));
     }
 
     @ParameterizedTest
@@ -276,6 +313,99 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals(0, jdbc.queryForObject("""
                 SELECT count(*) FROM tbl_action_slot WHERE progress_id = ?
                 """, Integer.class, progress).intValue());
+    }
+
+    // 정리 노트의 문답 칸만으로 카드가 만들어지고, 그 카드 수로 편성 가능 여부를 통과하는지 확인한다.
+    @Test
+    void createsFlashcardsFromQaBlocksBeforeValidation() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "광합성 장소 → 엽록체");
+        addQa(topic, 3, "ATP란? → 에너지 저장 물질이다.");
+        addQa(topic, 4, "세포막의 역할은? → 물질의 출입을 조절한다.");
+        // 같은 질문은 한 장만 만들고, 답을 나눌 수 없는 칸은 건너뛴다.
+        addQa(topic, 5, "ATP란? → 다른 설명");
+        addQa(topic, 6, "구분 기호가 없는 글");
+        long id = startGeneration();
+
+        assertEquals(Optional.of(COMPLETED), service.applyResult(id));
+
+        assertEquals(java.util.List.of(
+                "광합성 장소|엽록체", "ATP란?|에너지 저장 물질이다.", "세포막의 역할은?|물질의 출입을 조절한다."),
+                cards(topic));
+        // 카드의 근거는 그 문답 칸의 근거와 같아야 한다.
+        assertEquals(3, jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_flashcard WHERE subtopic_id = ? AND locator_id = ?",
+                Integer.class, topic.id(), topic.locator()).intValue());
+        // 같은 결과가 다시 와도 카드는 늘지 않는다.
+        assertTrue(service.applyResult(id).isEmpty());
+        assertEquals(3, cards(topic).size());
+    }
+
+    // 다른 소주제가 기준에 못 미쳐 재시도해도, 이미 만든 카드가 두 번 생기지 않는지 확인한다.
+    @Test
+    void retryDoesNotDuplicateFlashcards() {
+        var first = addTopic(1);
+        addQa(first, 2, "질문1 → 답1");
+        addQa(first, 3, "질문2 → 답2");
+        addQa(first, 4, "질문3 → 답3");
+        var second = addTopic(2);
+        long id = startGeneration();
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertEquals(3, cards(first).size());
+
+        addQuestions(second, "TIMED_OX", 3);
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+        assertEquals(3, cards(first).size());
+    }
+
+    // 검증에 실패하면 그때까지 만든 카드 2장은 저장된 채 재시도로 넘어간다.
+    // 재시도에서 문답이 늘어나면, 이미 카드가 있는 소주제라도 빠진 카드만 추가해야 한다.
+    @Test
+    void retryAddsOnlyMissingFlashcards() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "질문1 → 답1");
+        addQa(topic, 3, "질문2 → 답2");
+        long id = startGeneration();
+        // 카드 2장으로는 한 칸(3장)을 채울 수 없어 검증에 실패하고 재시도를 기다린다.
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2"), cards(topic));
+
+        addQa(topic, 4, "질문3 → 답3");
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+
+        // 새 문답만 카드로 추가되어 3장이 되고, 앞의 두 장은 다시 만들지 않는다.
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2", "질문3|답3"), cards(topic));
+    }
+
+    // AI 서버가 실패로 기록한 시도에서는 카드를 만들지 않는다.
+    @Test
+    void failedGenerationDoesNotCreateFlashcards() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "질문 → 답");
+        long id = startGeneration();
+        fail(id, "AI_SERVICE_UNAVAILABLE");
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertTrue(cards(topic).isEmpty());
+    }
+
+    // 문답 칸 하나와 그 근거를 넣는다.
+    private void addQa(Topic topic, int no, String content) {
+        long block = jdbc.queryForObject("""
+                INSERT INTO tbl_note_block(subtopic_id,block_no,block_type,render_payload)
+                VALUES (?,?,'QA',jsonb_build_object('content', ?::text)) RETURNING block_id
+                """, Long.class, topic.id(), no, content);
+        jdbc.update("INSERT INTO tbl_note_block_evidence(block_id,locator_id,evidence_excerpt) VALUES (?,?,'근거')",
+                block, topic.locator());
+    }
+
+    // 소주제의 카드를 "앞면|뒷면" 모양으로 읽는다.
+    private java.util.List<String> cards(Topic topic) {
+        return jdbc.queryForList("SELECT term || '|' || meaning FROM tbl_flashcard WHERE subtopic_id = ? ORDER BY card_id",
+                String.class, topic.id());
     }
 
     private String planState(long game) {

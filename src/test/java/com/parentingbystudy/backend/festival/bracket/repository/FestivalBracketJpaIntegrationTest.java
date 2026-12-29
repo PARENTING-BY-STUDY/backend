@@ -23,10 +23,10 @@ import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
 import com.parentingbystudy.backend.festival.core.service.FestivalDaughterReader;
 import com.parentingbystudy.backend.festival.core.service.FestivalDaughterSnapshot;
 import com.parentingbystudy.backend.festival.core.service.FestivalEventQueryService;
-import com.parentingbystudy.backend.festival.result.entity.FestivalGrade;
 import com.parentingbystudy.backend.festival.result.entity.FestivalPlace;
 import com.parentingbystudy.backend.festival.result.entity.FestivalRankRule;
 import com.parentingbystudy.backend.festival.result.entity.FestivalResult;
+import com.parentingbystudy.backend.festival.result.repository.FestivalRankRuleRepository;
 import com.parentingbystudy.backend.festival.result.repository.FestivalResultRepository;
 import jakarta.persistence.EntityManager;
 import java.time.OffsetDateTime;
@@ -70,6 +70,9 @@ class FestivalBracketJpaIntegrationTest {
     private FestivalRepository festivalRepository;
 
     @Autowired
+    private FestivalRankRuleRepository rankRuleRepository;
+
+    @Autowired
     private FestivalResultRepository festivalResultRepository;
 
     @Autowired
@@ -96,13 +99,7 @@ class FestivalBracketJpaIntegrationTest {
                 .contentRetryCount(0)
                 .build());
 
-        FestivalRankRule rankRule = FestivalRankRule.builder()
-                .placeCode(FestivalPlace.WINNER)
-                .gradeCode(FestivalGrade.S)
-                .statBonus(3)
-                .goldBonus(600)
-                .build();
-        entityManager.persist(rankRule);
+        FestivalRankRule rankRule = rankRuleRepository.findByPlaceCode(FestivalPlace.WINNER).orElseThrow();
         entityManager.flush();
 
         OffsetDateTime now = OffsetDateTime.now();

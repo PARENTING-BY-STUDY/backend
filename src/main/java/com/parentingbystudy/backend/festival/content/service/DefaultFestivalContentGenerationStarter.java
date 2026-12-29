@@ -5,7 +5,7 @@ import com.parentingbystudy.backend.festival.core.entity.FestivalEventKind;
 import com.parentingbystudy.backend.festival.core.entity.FestivalFailureStep;
 import org.springframework.stereotype.Component;
 
-// AI-API-004 비동기 연동 전 기본 구현체. 생성·재시도 시작 상태(PROCESSING)를 반환한다.
+// 생성 요청을 접수만 하고, 실제 생성은 예약 작업이 PROCESSING 상태를 확인해 실행한다. (AI-API-004)
 @Component
 public class DefaultFestivalContentGenerationStarter implements FestivalContentGenerationStarter {
 

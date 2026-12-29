@@ -138,23 +138,22 @@ class EndingInputRepositoryTest {
                        (6, 9702, 1, 'PINPOINT',    'COMPLETED')
                 """);
         jdbc.update("""
-                INSERT INTO tbl_festival_rank_rule (rank_rule_id, place_code, grade_code, stat_bonus, gold_bonus)
-                VALUES (1, 'WINNER', 'S', 3, 600), (2, 'RUNNER_UP', 'A', 2, 400),
-                       (3, 'SEMIFINALIST', 'B', 1, 200), (4, 'QUARTERFINALIST', 'C', 0, 0)
-                """);
-        jdbc.update("""
                 INSERT INTO tbl_festival_result (festival_id, rank_rule_id)
-                VALUES (1, 1), (2, 2), (3, 3), (4, 4), (6, 1)
+                SELECT results.festival_id, rule.rank_rule_id
+                FROM (VALUES (1, 'WINNER'), (2, 'RUNNER_UP'), (3, 'SEMIFINALIST'),
+                             (4, 'QUARTERFINALIST'), (6, 'WINNER')) AS results(festival_id, place_code)
+                JOIN tbl_festival_rank_rule rule USING (place_code)
                 """);
     }
 
     private void insertPlays() {
-        jdbc.update("INSERT INTO tbl_festival_opponent (opponent_id, display_name) VALUES (1, '상대')");
+        Integer opponentId = jdbc.queryForObject(
+                "SELECT opponent_id FROM tbl_festival_opponent WHERE display_name = '아린'", Integer.class);
         jdbc.update("""
                 INSERT INTO tbl_festival_entrant (entrant_id, festival_id, opponent_id, seed_no)
-                VALUES (11, 1, NULL, 1), (12, 1, 1, 2), (21, 2, NULL, 1),
+                VALUES (11, 1, NULL, 1), (12, 1, ?, 2), (21, 2, NULL, 1),
                        (31, 3, NULL, 1), (61, 6, NULL, 1)
-                """);
+                """, opponentId);
         jdbc.update("""
                 INSERT INTO tbl_festival_match (match_id, festival_id, bracket_round, position_no)
                 SELECT festival_id, festival_id, 'QUARTERFINAL', 1
