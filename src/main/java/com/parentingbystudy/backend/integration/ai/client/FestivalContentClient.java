@@ -78,7 +78,7 @@ public class FestivalContentClient {
             case 403 -> ErrorCode.ACCESS_DENIED;
             case 404 -> ErrorCode.DOCUMENT_NOT_FOUND;
             case 422 -> ErrorCode.AI_INPUT_UNPROCESSABLE;
-            case 502, 503, 504 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
+            case 408, 429, 502, 503, 504 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
             default -> ErrorCode.INTERNAL_SERVER_ERROR;
         };
     }

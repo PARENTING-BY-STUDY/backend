@@ -259,6 +259,7 @@ class FestivalContentGenerationIntegrationTest {
         assertThat(contentState()).isEqualTo("FAILED");
         assertThat(festivalColumn("content_retry_count")).isEqualTo("0");
         assertThat(festivalColumn("content_failure_step")).isEqualTo("SCOPE_LOOKUP");
+        assertThat(festivalColumn("content_failure_reason")).isEqualTo("출제할 학습 자료가 없습니다.");
         verify(client, never()).generate(any());
     }
 

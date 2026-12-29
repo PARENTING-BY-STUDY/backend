@@ -34,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
 
 // 자동 재시도 간격, 오류 분류, 실패 단계 재시도 단위 테스트 (AI-API-004, FES-007, DOC-009)
@@ -64,6 +65,7 @@ class FestivalContentRunServiceTest {
                 List.of(Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofSeconds(60)));
         lenient().when(generationRepository.findLearnedSubtopicIds(anyLong(), anyInt(), anyInt()))
                 .thenReturn(List.of(1L));
+        lenient().when(clock.instant()).thenReturn(START);
     }
 
     @Test
@@ -127,27 +129,32 @@ class FestivalContentRunServiceTest {
         given(generationRepository.findTargets()).willReturn(List.of(FIRST));
         given(generationRepository.findLearnedSubtopicIds(10L, 2, 10)).willReturn(List.of());
         given(generationRepository.findFirstUploadedSubtopicId(10L)).willReturn(Optional.empty());
-        given(stateService.recordFailure(eq(FIRST), eq(FestivalFailureStep.SCOPE_LOOKUP), any(), eq(false)))
+        given(stateService.recordFailure(
+                FIRST, FestivalFailureStep.SCOPE_LOOKUP, "출제할 학습 자료가 없습니다.", false))
                 .willReturn(0);
 
         runService.runPending();
 
         verify(client, never()).generate(any());
-        verify(stateService).recordFailure(eq(FIRST), eq(FestivalFailureStep.SCOPE_LOOKUP), any(), eq(false));
+        verify(stateService).recordFailure(
+                FIRST, FestivalFailureStep.SCOPE_LOOKUP, "출제할 학습 자료가 없습니다.", false);
     }
 
     @Test
-    @DisplayName("일시적 DB 저장 오류로 실패하면 이미 생성한 AI 응답을 재사용해 저장부터 재시도한다")
+    @DisplayName("일시적 DB 저장 오류로 실패하면 대기 시간 후 이미 생성한 AI 응답을 재사용해 저장부터 재시도한다")
     void reusesGeneratedContentWhenSaveFailsTemporarily() {
         given(generationRepository.findTargets()).willReturn(List.of(FIRST));
         given(client.generate(any())).willReturn(new FestivalContentResponse(2, "PINPOINT", SAMPLE_CONTENT));
         willThrow(new QueryTimeoutException("db timeout"))
                 .willDoNothing()
                 .given(stateService).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
-        given(stateService.recordFailure(eq(FIRST), eq(FestivalFailureStep.VALIDATION), any(), eq(true)))
+        given(stateService.recordFailure(
+                FIRST, FestivalFailureStep.VALIDATION, "만든 문제를 저장하지 못했습니다.", true))
                 .willReturn(1);
 
         runAt(0);
+        runAt(9);
+        verify(stateService, times(1)).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
         runAt(10);
 
         verify(generationRepository, times(1)).findLearnedSubtopicIds(10L, 2, 10);
@@ -166,7 +173,8 @@ class FestivalContentRunServiceTest {
         willThrow(new IllegalArgumentException("규격 오류"))
                 .given(stateService).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
         willDoNothing().given(stateService).complete(FIRST, regenerated, List.of(1L));
-        given(stateService.recordFailure(eq(FIRST), eq(FestivalFailureStep.VALIDATION), any(), eq(true)))
+        given(stateService.recordFailure(
+                FIRST, FestivalFailureStep.VALIDATION, "만든 문제가 출제 기준에 맞지 않습니다.", true))
                 .willReturn(1);
 
         runAt(0);
@@ -179,18 +187,44 @@ class FestivalContentRunServiceTest {
     }
 
     @Test
-    @DisplayName("일시적 DB 장애로 실패 상태 기록까지 실패해도 확보한 AI 응답은 유지해 저장부터 재시도한다")
+    @DisplayName("저장 중 DB 무결성 오류가 나면 출제 범위와 응답을 모두 비우고 처음부터 재시도한다")
+    void reloadsScopeWhenIntegrityViolationOccurs() {
+        Content regenerated = new Content(List.of(), null, null);
+        given(generationRepository.findTargets()).willReturn(List.of(FIRST));
+        given(client.generate(any()))
+                .willReturn(new FestivalContentResponse(2, "PINPOINT", SAMPLE_CONTENT))
+                .willReturn(new FestivalContentResponse(2, "PINPOINT", regenerated));
+        willThrow(new DataIntegrityViolationException("fk error"))
+                .given(stateService).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
+        willDoNothing().given(stateService).complete(FIRST, regenerated, List.of(1L));
+        given(stateService.recordFailure(
+                FIRST, FestivalFailureStep.VALIDATION, "만든 문제가 출제 기준에 맞지 않습니다.", true))
+                .willReturn(1);
+
+        runAt(0);
+        runAt(10);
+
+        verify(generationRepository, times(2)).findLearnedSubtopicIds(10L, 2, 10);
+        verify(client, times(2)).generate(any());
+        verify(stateService).complete(FIRST, regenerated, List.of(1L));
+    }
+
+    @Test
+    @DisplayName("일시적 DB 장애로 실패 상태 기록까지 실패해도 최소 대기 시간 후 저장부터 재시도한다")
     void retriesFromSaveEvenWhenRecordFailureFailsTemporarily() {
         given(generationRepository.findTargets()).willReturn(List.of(FIRST));
         given(client.generate(any())).willReturn(new FestivalContentResponse(2, "PINPOINT", SAMPLE_CONTENT));
         willThrow(new QueryTimeoutException("db down"))
                 .willDoNothing()
                 .given(stateService).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
-        given(stateService.recordFailure(eq(FIRST), eq(FestivalFailureStep.VALIDATION), any(), eq(true)))
+        given(stateService.recordFailure(
+                FIRST, FestivalFailureStep.VALIDATION, "만든 문제를 저장하지 못했습니다.", true))
                 .willThrow(new QueryTimeoutException("db down"));
 
-        runService.runPending();
-        runService.runPending();
+        runAt(0);
+        runAt(9);
+        verify(stateService, times(1)).complete(FIRST, SAMPLE_CONTENT, List.of(1L));
+        runAt(10);
 
         verify(generationRepository, times(1)).findLearnedSubtopicIds(10L, 2, 10);
         verify(client, times(1)).generate(any());

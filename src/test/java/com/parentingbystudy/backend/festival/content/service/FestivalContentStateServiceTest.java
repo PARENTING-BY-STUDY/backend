@@ -100,4 +100,25 @@ class FestivalContentStateServiceTest {
         assertThat(saved.getAllValues().get(1).getContentState()).isEqualTo(FestivalContentState.FAILED);
         assertThat(saved.getAllValues().get(1).getContentRetryCount()).isEqualTo(3);
     }
+
+    @Test
+    @DisplayName("이미 재시도를 진행한 상태에서 재시도 불가 오류가 나면 현재 횟수를 유지하고 즉시 최종 실패로 바꾼다")
+    void preservesRetryCountWhenNonRetryableErrorOccursMidCycle() {
+        Festival retriedTwice = Festival
+                .startSelection(10L, 2, FestivalEventKind.PINPOINT, FestivalContentState.PROCESSING)
+                .withFestivalId(1L)
+                .toBuilder()
+                .contentRetryCount(2)
+                .build();
+        given(festivalRepository.findByFestivalIdForUpdate(1L)).willReturn(Optional.of(retriedTwice));
+
+        int retryCount = stateService.recordFailure(
+                TARGET, FestivalFailureStep.GENERATION, "AI가 문제를 만들지 못했습니다.", false);
+
+        assertThat(retryCount).isZero();
+        ArgumentCaptor<Festival> saved = ArgumentCaptor.forClass(Festival.class);
+        verify(festivalRepository).save(saved.capture());
+        assertThat(saved.getValue().getContentState()).isEqualTo(FestivalContentState.FAILED);
+        assertThat(saved.getValue().getContentRetryCount()).isEqualTo(2);
+    }
 }

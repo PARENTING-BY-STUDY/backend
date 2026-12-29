@@ -32,6 +32,7 @@ import org.springframework.transaction.TransactionException;
 public class FestivalContentRunService {
 
     private static final String SCOPE_FAILED = "학습한 내용을 불러오지 못했습니다.";
+    private static final String NO_SUBTOPIC_FAILED = "출제할 학습 자료가 없습니다.";
     private static final String GENERATION_FAILED = "AI가 문제를 만들지 못했습니다.";
     private static final String VALIDATION_FAILED = "만든 문제가 출제 기준에 맞지 않습니다.";
     private static final String SAVE_FAILED = "만든 문제를 저장하지 못했습니다.";
@@ -124,32 +125,60 @@ public class FestivalContentRunService {
             retryStateByFestivalId.remove(target.festivalId());
         } catch (RuntimeException exception) {
             boolean retryable = isRetryable(step, exception);
-            String resolvedReason = step == FestivalFailureStep.VALIDATION && !isInvalidContent(exception)
-                    ? SAVE_FAILED : failureReason;
+            String resolvedReason = resolveFailureReason(step, failureReason, exception);
             log.warn("수확제 문제 생성 실패. festivalId={}, matchId={}, step={}, retryable={}, cause={}",
                     target.festivalId(), target.matchId(), step, retryable, exception.toString());
 
-            // 검증 실패(규격·근거 불량)는 응답 자체가 잘못됐으므로 AI 결과를 버리고 출제 범위만 재사용한다.
+            // 무결성 위반은 삭제된 소주제 등 범위 문제일 수 있어 출제 범위까지 비우고,
+            // 규격 불량은 AI 응답만 버리고 출제 범위는 재사용한다. 일시적 DB 장애는 응답까지 재사용한다.
+            boolean integrityViolation = step == FestivalFailureStep.VALIDATION
+                    && hasCause(exception, DataIntegrityViolationException.class);
+            List<Long> reusableSubtopicIds = integrityViolation ? null : subtopicIds;
             Content reusableContent = step == FestivalFailureStep.VALIDATION && isInvalidContent(exception)
                     ? null : content;
-            if (retryable && (subtopicIds != null || reusableContent != null)) {
-                // 실패 기록 저장 자체가 일시적 DB 장애로 실패해도 이미 확보한 단계 결과는 보존한다.
+            if (retryable) {
+                // 실패 기록 저장 자체가 일시적 DB 장애로 실패해도 무지연 반복을 막고 확보한 단계 결과를 보존한다.
+                Instant fallbackRetryAt = clock.instant().plus(retryDelayFor(1));
                 retryStateByFestivalId.put(
-                        target.festivalId(), new RetryState(target, subtopicIds, reusableContent, null));
+                        target.festivalId(),
+                        new RetryState(target, reusableSubtopicIds, reusableContent, fallbackRetryAt));
             } else {
                 retryStateByFestivalId.remove(target.festivalId());
             }
 
             int retryCount = stateService.recordFailure(target, step, resolvedReason, retryable);
             if (retryCount > 0) {
-                Duration delay = retryDelays.get(Math.min(retryCount, retryDelays.size()) - 1);
-                Instant retryAt = clock.instant().plus(delay);
+                Instant retryAt = clock.instant().plus(retryDelayFor(retryCount));
                 retryStateByFestivalId.put(
-                        target.festivalId(), new RetryState(target, subtopicIds, reusableContent, retryAt));
+                        target.festivalId(),
+                        new RetryState(target, reusableSubtopicIds, reusableContent, retryAt));
             } else {
                 retryStateByFestivalId.remove(target.festivalId());
             }
         }
+    }
+
+    private Duration retryDelayFor(int retryCount) {
+        if (retryDelays.isEmpty()) {
+            return Duration.ZERO;
+        }
+        return retryDelays.get(Math.min(retryCount, retryDelays.size()) - 1);
+    }
+
+    private static String resolveFailureReason(
+            FestivalFailureStep step,
+            String defaultReason,
+            RuntimeException exception
+    ) {
+        if (step == FestivalFailureStep.SCOPE_LOOKUP
+                && exception instanceof BusinessException business
+                && business.getErrorCode() == ErrorCode.SUBTOPIC_NOT_FOUND) {
+            return NO_SUBTOPIC_FAILED;
+        }
+        if (step == FestivalFailureStep.VALIDATION && !isInvalidContent(exception)) {
+            return SAVE_FAILED;
+        }
+        return defaultReason;
     }
 
     // 평가 기간에 학습한 소주제가 없으면 가장 먼저 올린 자료의 첫 소주제로 출제한다. (FES-007)
@@ -157,7 +186,7 @@ public class FestivalContentRunService {
         List<Long> learned = generationRepository.findLearnedSubtopicIds(
                 target.daughterId(), target.gameYear(), FestivalConstants.FESTIVAL_MONTH);
         if (!learned.isEmpty()) {
-            return learned;
+            return List.copyOf(learned);
         }
         return List.of(generationRepository.findFirstUploadedSubtopicId(target.daughterId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.SUBTOPIC_NOT_FOUND)));
@@ -175,6 +204,7 @@ public class FestivalContentRunService {
 
     private static boolean isInvalidContent(Throwable exception) {
         return hasCause(exception, IllegalArgumentException.class)
+                || hasCause(exception, NullPointerException.class)
                 || hasCause(exception, DataIntegrityViolationException.class);
     }
 

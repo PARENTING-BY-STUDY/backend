@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -105,8 +106,9 @@ public class FestivalContentSaveService {
 
         int questionNo = 1;
         for (Problem problem : problems) {
+            String correctEvidenceId = requireText(problem.correctEvidenceId());
             Evidence correctEvidence = problem.evidences().stream()
-                    .filter(evidence -> evidence.evidenceId().equals(problem.correctEvidenceId()))
+                    .filter(evidence -> evidence != null && Objects.equals(evidence.evidenceId(), correctEvidenceId))
                     .findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("정답 근거가 후보에 없습니다."));
             FestivalQuestion question = saveQuestion(
@@ -145,7 +147,8 @@ public class FestivalContentSaveService {
             savePartEvidence(questionCard, pair.sources());
             savePartEvidence(answerCard, pair.sources());
             // 정답 요소가 있는 문항만 일치하는 카드쌍으로 판정한다. (FES-004)
-            if (pair.isMatch()) {
+            require(pair.isMatch() != null, "일치 여부가 비어 있습니다.");
+            if (Boolean.TRUE.equals(pair.isMatch())) {
                 saveSolution(question, FestivalAnswerRole.MATCH_CARD, 1, answerCard);
             }
         }
@@ -231,7 +234,13 @@ public class FestivalContentSaveService {
 
     private static List<Long> locatorIds(List<Source> sources) {
         require(sources != null && !sources.isEmpty(), "원문 근거가 없습니다.");
-        return sources.stream().map(source -> Long.valueOf(source.locatorId())).distinct().toList();
+        return sources.stream()
+                .map(source -> {
+                    require(source != null, "원문 근거가 비어 있습니다.");
+                    return Long.valueOf(requireText(source.locatorId()));
+                })
+                .distinct()
+                .toList();
     }
 
     private static <T> List<T> shuffled(List<T> items) {
