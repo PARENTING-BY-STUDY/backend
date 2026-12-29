@@ -78,10 +78,11 @@ class MemberEntryIntegrationTest {
                 Arguments.of(107L, null, true, false, "SUBSCRIPTION"),
                 Arguments.of(108L, "208", true, false, "MAIN"),
                 Arguments.of(110L, null, false, false, "CREATE_DAUGHTER"),
-                // 합의된 AUTH-API-006 판정 기준은 딸 엔딩 이력 존재 여부다.
-                Arguments.of(111L, null, false, false, "CREATE_DAUGHTER"),
+                // 엔딩 상세를 삭제해도 첫 엔딩 시각이 남으면 구독 화면으로 진입한다.
+                Arguments.of(111L, null, false, false, "SUBSCRIPTION"),
                 Arguments.of(112L, null, true, true, "CREATE_DAUGHTER"),
-                Arguments.of(113L, null, true, false, "SUBSCRIPTION"),
+                // 엔딩 상세는 endingSeen에 반영하지만 구독 화면 분기는 최초 엔딩 시각을 확인한다.
+                Arguments.of(113L, null, true, false, "CREATE_DAUGHTER"),
                 Arguments.of(114L, null, false, false, "CREATE_DAUGHTER")
         );
     }

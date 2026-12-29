@@ -455,17 +455,17 @@ class AuthSecurityIntegrationTest {
     void deletedResourceReplayReturnsStoredResultAndNewKeyCannotAccessIt() throws Exception {
         String token = sessions.issue(1L);
         String key = UUID.randomUUID().toString();
-        String operation = "POST /v1/games/11/resets";
+        String operation = "POST /v1/games/11/test-reset-replay";
         idempotency.execute(1L, key, true, operation, 11L, null,
                 () -> access.requireGame(1L, 11L), () -> {
                     jdbc.update("DELETE FROM tbl_daughter WHERE daughter_id=11");
                     return new IdempotencyResult<>(HttpStatus.OK.value(), Map.of("reset", true));
                 });
-        mvc.perform(bearer(post("/v1/games/11/resets"), token).header("Idempotency-Key", key))
+        mvc.perform(bearer(post("/v1/games/11/test-reset-replay"), token).header("Idempotency-Key", key))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reset").value(true));
-        mvc.perform(bearer(post("/v1/games/99/resets"), token).header("Idempotency-Key", key))
+        mvc.perform(bearer(post("/v1/games/99/test-reset-replay"), token).header("Idempotency-Key", key))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
-        mvc.perform(bearer(post("/v1/games/11/resets"), token).header("Idempotency-Key", UUID.randomUUID()))
+        mvc.perform(bearer(post("/v1/games/11/test-reset-replay"), token).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.businessCode").value("GAME_NOT_FOUND"));
     }
 
@@ -557,11 +557,11 @@ class AuthSecurityIntegrationTest {
             return toResponse(result);
         }
 
-        @PostMapping("/v1/games/{gameId}/resets")
+        @PostMapping("/v1/games/{gameId}/test-reset-replay")
         ResponseEntity<JsonNode> replayReset(@AuthenticationPrincipal MemberPrincipal member,
                                              @PathVariable long gameId,
                                              @RequestHeader("Idempotency-Key") String key) {
-            IdempotencyResult<JsonNode> result = idempotency.execute(member.memberId(), key, true, "POST /v1/games/" + gameId + "/resets",
+            IdempotencyResult<JsonNode> result = idempotency.execute(member.memberId(), key, true, "POST /v1/games/" + gameId + "/test-reset-replay",
                     gameId, null, () -> access.requireGame(member.memberId(), gameId),
                     () -> new IdempotencyResult<>(HttpStatus.OK.value(), Map.of("reset", true)));
             return toResponse(result);

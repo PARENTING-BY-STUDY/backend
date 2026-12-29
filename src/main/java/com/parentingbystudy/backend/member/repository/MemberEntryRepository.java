@@ -26,6 +26,7 @@ public class MemberEntryRepository {
                                    JOIN tbl_daughter daughter ON daughter.daughter_id = ending.daughter_id
                                    WHERE daughter.member_id = member.member_id
                                ) AS ending_seen,
+                               member.first_ending_at IS NOT NULL AS first_ending_recorded,
                                EXISTS (
                                    SELECT 1
                                    FROM tbl_subscription_period subscription
@@ -55,6 +56,7 @@ public class MemberEntryRepository {
         return Optional.of(new EntryState(
                 row.get("game_id", Long.class),
                 row.get("ending_seen", Boolean.class),
+                row.get("first_ending_recorded", Boolean.class),
                 row.get("subscribed", Boolean.class),
                 deleteScheduledAt
         ));
@@ -73,6 +75,7 @@ public class MemberEntryRepository {
                 .executeUpdate();
     }
 
-    public record EntryState(Long gameId, boolean endingSeen, boolean subscribed, Instant deleteScheduledAt) {
+    public record EntryState(Long gameId, boolean endingSeen, boolean firstEndingRecorded,
+                             boolean subscribed, Instant deleteScheduledAt) {
     }
 }

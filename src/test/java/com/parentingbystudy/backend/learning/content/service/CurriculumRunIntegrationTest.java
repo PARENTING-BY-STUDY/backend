@@ -33,9 +33,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -126,6 +128,27 @@ class CurriculumRunIntegrationTest {
 
         assertThat(failureCode(attemptId)).isEqualTo("DATABASE_UNAVAILABLE");
         assertThat(stageStatuses("CURRICULUM")).containsExactly("FAILED", "PENDING");
+    }
+
+    // 저장 중 DB 연결이 끊김 → 저장을 취소하고 재시도
+    @Test
+    void retriesWhenConnectionIsLostWhileSaving() {
+        long attemptId = pendingAttempt(source, 1, 0);
+        when(client.getConceptGraph(sourceId())).thenReturn(graph("CONCEPT_SHORTAGE"));
+        doAnswer(invocation -> {
+            // 저장에 쓰는 DB 연결을 다른 연결에서 강제로 끊음
+            Integer connectionId = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            CompletableFuture.runAsync(() -> jdbc.queryForList("SELECT pg_terminate_backend(?, 5000)", connectionId))
+                    .join();
+            return invocation.callRealMethod();
+        }).when(attemptService).complete(attemptId);
+
+        service.runPending();
+
+        assertThat(failureCode(attemptId)).isEqualTo("DATABASE_UNAVAILABLE");
+        assertThat(stageStatuses("CURRICULUM")).containsExactly("FAILED", "PENDING");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tbl_subtopic WHERE source_id = ?",
+                Integer.class, sourceId())).isZero();
     }
 
     // 정해지지 않은 제안 사유 → 재시도 없이 실패

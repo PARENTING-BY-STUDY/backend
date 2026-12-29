@@ -65,6 +65,15 @@ class EssayGradingClientTest {
         assertThat(callCount.get()).isEqualTo(1);
     }
 
+    // 500은 자동 재호출 없이 제출 서비스에 전달해 같은 요청으로 재제출하게 한다. (ACT-API-005)
+    @Test
+    void mapsHttp500ToInternalServerErrorWithoutAutomaticRetry() {
+        startServer(500, "{}");
+
+        assertGradingError(ErrorCode.INTERNAL_SERVER_ERROR);
+        assertThat(callCount.get()).isEqualTo(1);
+    }
+
     // 다른 문항의 채점 결과가 현재 답안에 반영되는 것을 막는다. (AI-API-007)
     @Test
     void rejectsMismatchedQuestionId() {

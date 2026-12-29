@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -251,8 +252,14 @@ class AuthLoginIntegrationTest {
     }
 
     @Test
-    void concurrentSuccessfulLoginsLeaveOnlyOneActiveSession() throws Exception {
+    void concurrentSuccessfulLoginsApplyInactivityPenaltyOnceAndLeaveOneActiveSession() throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        successfulLogin();
+        clock.advance(Duration.ofDays(3));
+
         List<MvcResult> results = concurrentLogins(2, PASSWORD);
+        assertThat(affection(gameId)).isEqualTo(49);
+        assertThat(lastLogin()).isEqualTo(clock.instant());
         assertThat(results.stream().map(result -> result.getResponse().getStatus()).toList())
                 .containsExactly(200, 200);
         List<String> accessTokens = new ArrayList<>();
@@ -281,10 +288,11 @@ class AuthLoginIntegrationTest {
     }
 
     @Test
-    void failedTokenIssuanceRollsBackLoginStateAndSessionReplacement() throws Exception {
+    void failedTokenIssuanceRollsBackInactivityPenaltyAndSessionReplacement() throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
         String previous = successfulLogin();
         login(email, WRONG_PASSWORD).andExpect(status().isUnauthorized());
-        clock.advance(Duration.ofMinutes(1));
+        clock.advance(Duration.ofDays(3));
         doThrow(new IllegalStateException("토큰 발급 실패 테스트"))
                 .when(tokens).issue(eq(memberId), any(UUID.class), any(Instant.class));
 
@@ -295,6 +303,105 @@ class AuthLoginIntegrationTest {
         assertThat(failureCount()).isEqualTo(1);
         assertThat(activeSessions()).isEqualTo(1);
         assertThat(revocationReason(previous)).isNull();
+        assertThat(affection(gameId)).isEqualTo(50);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"208800,50", "259199,50", "259200,49", "345600,48", "1728000,35"})
+    void appliesPenaltyForWholeDaysFromTheThirdDayUpToFifteen(long inactiveSeconds, int expectedAffection)
+            throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        successfulLogin();
+        clock.advance(Duration.ofSeconds(inactiveSeconds));
+
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(expectedAffection);
+        assertThat(lastLogin()).isEqualTo(clock.instant());
+
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(expectedAffection);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"80,50", "81,49"})
+    void usesMoreRecentActivityFromThePreviousSessionEvenAfterLogout(long hoursAfterLogin, int expectedAffection)
+            throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        String token = successfulLogin();
+        clock.advance(Duration.ofHours(9));
+        entry(token).andExpect(status().isOk());
+        assertThat(lastLogin()).isEqualTo(START);
+        mvc.perform(post("/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+
+        clock.set(START.plus(Duration.ofHours(hoursAfterLogin)));
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(expectedAffection);
+    }
+
+    @Test
+    void usesLastLoginWhenMoreRecentThanSessionActivity() throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        successfulLogin();
+        Instant laterLogin = START.plus(Duration.ofHours(10));
+        jdbc.update("UPDATE tbl_member SET last_login_at = ? WHERE member_id = ?",
+                laterLogin.atOffset(ZoneOffset.UTC), memberId);
+
+        clock.advance(Duration.ofHours(81));
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(50);
+    }
+
+    @Test
+    void appliesPenaltyWithoutAPreviousSessionWhenALastLoginExists() throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        jdbc.update("UPDATE tbl_member SET last_login_at = ? WHERE member_id = ?",
+                START.atOffset(ZoneOffset.UTC), memberId);
+
+        clock.advance(Duration.ofDays(3));
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(49);
+    }
+
+    @Test
+    void appliesPenaltyDuringRunawayWithoutChangingStressOrEmotionHistory() throws Exception {
+        long gameId = insertDaughter("RUNAWAY", 2);
+        jdbc.update("""
+                INSERT INTO tbl_emotion_assessment (daughter_id, emotion_code, assessed_at, game_year, game_month)
+                VALUES (?, 'NEUTRAL', ?, 1, 1)
+                """, gameId, START.atOffset(ZoneOffset.UTC));
+        successfulLogin();
+        clock.advance(Duration.ofDays(8));
+
+        successfulLogin();
+        assertThat(affection(gameId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT stress FROM tbl_daughter WHERE daughter_id = ?", Integer.class, gameId))
+                .isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT lifecycle_state FROM tbl_daughter WHERE daughter_id = ?", String.class, gameId))
+                .isEqualTo("RUNAWAY");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tbl_emotion_assessment WHERE daughter_id = ?",
+                Integer.class, gameId)).isOne();
+    }
+
+    @Test
+    void skipsFirstLoginFailedLoginAndEndedDaughter() throws Exception {
+        long gameId = insertDaughter("RAISING", 50);
+        clock.advance(Duration.ofDays(20));
+        assertThat(lastLogin()).isNull();
+
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(50);
+        Instant previousLogin = clock.instant();
+
+        clock.advance(Duration.ofDays(5));
+        login(email, WRONG_PASSWORD).andExpect(status().isUnauthorized());
+        assertThat(affection(gameId)).isEqualTo(50);
+        assertThat(lastLogin()).isEqualTo(previousLogin);
+
+        jdbc.update("UPDATE tbl_daughter SET lifecycle_state = 'ENDED' WHERE daughter_id = ?", gameId);
+        successfulLogin();
+        assertThat(affection(gameId)).isEqualTo(50);
+        assertThat(lastLogin()).isEqualTo(clock.instant());
     }
 
     @ParameterizedTest
@@ -366,6 +473,19 @@ class AuthLoginIntegrationTest {
             }
             return results;
         }
+    }
+
+    private long insertDaughter(String lifecycleState, int affection) {
+        return jdbc.queryForObject("""
+                INSERT INTO tbl_daughter (member_id, daughter_name, birth_month, birth_day,
+                                          lifecycle_state, affection, stress)
+                VALUES (?, '테스트', 1, 1, ?, ?, ?)
+                RETURNING daughter_id
+                """, Long.class, memberId, lifecycleState, affection, lifecycleState.equals("RUNAWAY") ? 200 : 0);
+    }
+
+    private int affection(long gameId) {
+        return jdbc.queryForObject("SELECT affection FROM tbl_daughter WHERE daughter_id = ?", Integer.class, gameId);
     }
 
     private int failureCount() {
