@@ -163,20 +163,19 @@ class EndingServiceIntegrationTest {
     @DisplayName("호출자가 JPA로 추가한 수확제 결과도 JDBC 집계에 포함한다")
     void includesUnflushedFestivalResult() {
         jdbc.update("UPDATE tbl_daughter SET knowledge = 0, logic = 155, agility = 115 WHERE daughter_id = ?", GAME);
-        jdbc.update("""
-                INSERT INTO tbl_festival_rank_rule (rank_rule_id, place_code, grade_code, stat_bonus, gold_bonus)
-                VALUES (1, 'RUNNER_UP', 'A', 2, 400)
-                """);
+        Integer runnerUpId = jdbc.queryForObject(
+                "SELECT rank_rule_id FROM tbl_festival_rank_rule WHERE place_code = 'RUNNER_UP'", Integer.class);
         jdbc.update("""
                 INSERT INTO tbl_festival (festival_id, daughter_id, game_year, event_kind, festival_state)
                 SELECT year_no, ?, year_no, 'PINPOINT', 'COMPLETED' FROM generate_series(1, 4) AS year_no
                 """, GAME);
-        jdbc.update("INSERT INTO tbl_festival_result (festival_id, rank_rule_id) VALUES (1, 1), (2, 1), (3, 1)");
+        jdbc.update("INSERT INTO tbl_festival_result (festival_id, rank_rule_id) VALUES (1, ?), (2, ?), (3, ?)",
+                runnerUpId, runnerUpId, runnerUpId);
 
         EndingResult result = transactions.execute(status -> {
             entityManager.persist(FestivalResult.builder()
                     .festivalId(4L)
-                    .rankRule(entityManager.getReference(FestivalRankRule.class, 1))
+                    .rankRule(entityManager.getReference(FestivalRankRule.class, runnerUpId))
                     .finalizedAt(NOW.atOffset(ZoneOffset.UTC))
                     .build());
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tbl_festival_result", Long.class)).isEqualTo(3);
