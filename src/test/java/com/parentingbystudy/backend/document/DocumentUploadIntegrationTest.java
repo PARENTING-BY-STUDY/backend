@@ -29,6 +29,7 @@ import org.testcontainers.utility.DockerImageName;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -164,6 +166,29 @@ class DocumentUploadIntegrationTest {
         expectError(upload(member, pdf(1)), 403, "DOCUMENT_LIMIT_EXCEEDED");
     }
 
+    // 남은 한도가 1개일 때 업로드와 재시도 동시 요청 시 한 건만 접수한다.
+    @Test
+    void acceptsOnlyOneOfUploadAndRetryAtOnce() throws Exception {
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        finishIndexing(sourceId(member), "FAILED");
+        long failedDocument = documentId(member);
+        MockMultipartFile file = pdf(1);
+        // 새로 로그인하면 이전 세션이 끝나므로 두 요청에 같은 토큰을 쓴다.
+        String token = sessions.issue(member);
+        Callable<Integer> upload = () -> sendUpload(token, UUID.randomUUID().toString(), file)
+                .andReturn().getResponse().getStatus();
+        Callable<Integer> retry = () -> sendRetry(token, failedDocument).andReturn().getResponse().getStatus();
+
+        List<Integer> statuses = new ArrayList<>();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            for (var result : executor.invokeAll(List.of(upload, retry))) {
+                statuses.add(result.get());
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(202, 403);
+    }
+
     // 다른 회원이 올린 파일 업로드 시 원본을 재사용하고 색인은 다시 예약하지 않는다.
     @Test
     void reusesSourceOfOtherMember() throws Exception {
@@ -279,10 +304,20 @@ class DocumentUploadIntegrationTest {
     }
 
     private ResultActions upload(long memberId, String key, MockMultipartFile file) throws Exception {
+        return sendUpload(sessions.issue(memberId), key, file);
+    }
+
+    private ResultActions sendUpload(String token, String key, MockMultipartFile file) throws Exception {
         MockMultipartHttpServletRequestBuilder request = multipart("/v1/documents").file(file);
-        request.header(HttpHeaders.AUTHORIZATION, "Bearer " + sessions.issue(memberId));
+        request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         request.header("Idempotency-Key", key);
         return mvc.perform(request);
+    }
+
+    private ResultActions sendRetry(String token, long documentId) throws Exception {
+        return mvc.perform(post("/v1/documents/{documentId}/retries", documentId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header("Idempotency-Key", UUID.randomUUID().toString()));
     }
 
     private static void expectError(ResultActions result, int statusCode, String businessCode) throws Exception {

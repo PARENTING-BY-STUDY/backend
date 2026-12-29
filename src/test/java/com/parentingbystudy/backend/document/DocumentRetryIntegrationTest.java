@@ -331,6 +331,78 @@ class DocumentRetryIntegrationTest {
                 .andExpect(jsonPath("$.businessCode").value("AUTHENTICATION_REQUIRED"));
     }
 
+    // 19. 남은 한도가 없으면 거절: 403 (대기 작업도 등록하지 않음)
+    @Test
+    void retryOverLimitIsRejected() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        createOtherDocument("PROCESSING");
+
+        mvc.perform(retry(document, newKey()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode").value("DOCUMENT_LIMIT_EXCEEDED"));
+        assertThat(pendingCount()).isZero();
+    }
+
+    // 20. 접수한 자료는 바로 한도에 포함 (다른 실패 자료의 재시도 거절)
+    @Test
+    void acceptedRetryCountsTowardLimit() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        long otherDocument = createOtherDocument("FAILED");
+        mvc.perform(retry(document, newKey())).andExpect(status().isAccepted());
+
+        mvc.perform(retry(otherDocument, newKey()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode").value("DOCUMENT_LIMIT_EXCEEDED"));
+    }
+
+    // 21. 재시도한 자료가 다시 최종 실패하면 한도 반환
+    @Test
+    void failedRetryReturnsLimit() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        long otherDocument = createOtherDocument("FAILED");
+        mvc.perform(retry(document, newKey())).andExpect(status().isAccepted());
+        jdbc.update("""
+                UPDATE tbl_source_processing_attempt
+                SET status_code = 'FAILED', finished_at = now(), applied_at = now()
+                WHERE source_attempt_id = ?
+                """, pendingAttemptId());
+
+        mvc.perform(retry(otherDocument, newKey())).andExpect(status().isAccepted());
+    }
+
+    // 22. 접수 후 한도가 가득 차도 같은 요청 재전송 시 처음 응답 반환
+    @Test
+    void sameKeyReturnsFirstResponseWhenLimitIsFull() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        String key = newKey();
+        JsonNode first = body(retry(document, key));
+        createOtherDocument("PROCESSING");
+
+        assertThat(body(retry(document, key))).isEqualTo(first);
+    }
+
+    // 23. 처리 중인 자료는 한도가 가득 차도 409 (상태를 먼저 확인)
+    @Test
+    void notFailedIsCheckedBeforeLimit() throws Exception {
+        attempt("INDEXING", 1, "PROCESSING", false);
+        createOtherDocument("PROCESSING");
+
+        mvc.perform(retry(document, newKey()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FAILED"));
+    }
+
+    // 24. 남은 한도가 1개일 때 서로 다른 자료를 동시에 재시도하면 한 건만 접수
+    @Test
+    void concurrentRetriesOfDifferentDocumentsKeepLimit() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        long otherDocument = createOtherDocument("FAILED");
+        String token = sessions.issue(member);
+
+        assertThat(sendTogether(retry(document, newKey(), token), retry(otherDocument, newKey(), token)))
+                .containsExactlyInAnyOrder("202", "403 DOCUMENT_LIMIT_EXCEEDED");
+    }
+
     private MockHttpServletRequestBuilder retry(long documentId, String key) {
         return retry(documentId, key, sessions.issue(member));
     }
@@ -386,6 +458,24 @@ class DocumentRetryIntegrationTest {
                 INSERT INTO tbl_member_material (member_id, source_id, material_name)
                 VALUES (?, ?, '과학') RETURNING material_id
                 """, Long.class, memberId, source);
+    }
+
+    // 같은 회원의 다른 자료 (원본도 다름, status: 색인 상태)
+    private long createOtherDocument(String status) {
+        long otherSource = jdbc.queryForObject("""
+                INSERT INTO tbl_source (content_hash, file_format, size_bytes)
+                VALUES (repeat(md5(?), 2), 'TXT', 100) RETURNING source_id
+                """, Long.class, UUID.randomUUID().toString());
+        boolean failed = status.equals("FAILED");
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt
+                    (source_id, stage_code, attempt_no, status_code, finished_at, applied_at)
+                VALUES (?, 'INDEXING', 1, ?, CASE WHEN ? THEN now() END, CASE WHEN ? THEN now() END)
+                """, otherSource, status, failed, failed);
+        return jdbc.queryForObject("""
+                INSERT INTO tbl_member_material (member_id, source_id, material_name)
+                VALUES (?, ?, '화학') RETURNING material_id
+                """, Long.class, member, otherSource);
     }
 
     // 색인 결과 (위치 1개, 청크 1개)
