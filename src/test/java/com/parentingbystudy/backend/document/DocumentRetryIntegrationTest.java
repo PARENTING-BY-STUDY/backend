@@ -403,6 +403,44 @@ class DocumentRetryIntegrationTest {
                 .containsExactlyInAnyOrder("202", "403 DOCUMENT_LIMIT_EXCEEDED");
     }
 
+    // 25. 파일을 읽을 수 없는 자료: 409 (한도가 가득 차도 원인을 먼저 안내)
+    @Test
+    void unreadableFileIsNotRetried() throws Exception {
+        attempt("INDEXING", 1, "FAILED", true);
+        failWith("AI_INPUT_UNPROCESSABLE");
+        createOtherDocument("PROCESSING");
+
+        mvc.perform(retry(document, newKey()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FAILED"));
+        assertThat(pendingCount()).isZero();
+    }
+
+    // 26. 개념을 찾지 못한 자료: 한 번만 재시도 허용
+    @Test
+    void conceptFailureIsRetriedOnlyOnce() throws Exception {
+        attempt("CONCEPT_EXTRACTION", 1, "FAILED", true);
+        failWith("AI_INPUT_UNPROCESSABLE");
+        mvc.perform(retry(document, newKey())).andExpect(status().isAccepted());
+        jdbc.update("""
+                UPDATE tbl_source_processing_attempt
+                SET status_code = 'FAILED', finished_at = now(), applied_at = now()
+                WHERE source_attempt_id = ?
+                """, pendingAttemptId());
+        failWith("AI_INPUT_UNPROCESSABLE");
+
+        mvc.perform(retry(document, newKey()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("DOCUMENT_NOT_FAILED"));
+        assertThat(pendingCount()).isZero();
+    }
+
+    // 실패한 작업에 실패 코드 기록
+    private void failWith(String failureCode) {
+        jdbc.update("UPDATE tbl_source_processing_attempt SET failure_code = ? "
+                + "WHERE source_id = ? AND status_code = 'FAILED'", failureCode, source);
+    }
+
     private MockHttpServletRequestBuilder retry(long documentId, String key) {
         return retry(documentId, key, sessions.issue(member));
     }
