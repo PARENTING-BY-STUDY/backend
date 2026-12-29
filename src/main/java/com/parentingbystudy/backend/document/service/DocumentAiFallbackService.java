@@ -7,6 +7,7 @@ import com.parentingbystudy.backend.document.repository.DocumentAiFallbackReposi
 import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
 import com.parentingbystudy.backend.learning.content.service.FlashcardCreationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -21,6 +22,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
+@Slf4j
 @Service
 public class DocumentAiFallbackService {
 
@@ -37,6 +39,19 @@ public class DocumentAiFallbackService {
             ErrorCode.ACCESS_DENIED.name(), ErrorCode.DOCUMENT_NOT_FOUND.name(),
             ErrorCode.INTERNAL_SERVER_ERROR.name()
     );
+    // 일시적인 장애로 정해 둔 실패 코드. 잠시 뒤 다시 하면 성공할 수 있어 자동 재시도한다.
+    // DATABASE_UNAVAILABLE은 커리큘럼·콘텐츠 생성 중 일시적인 DB 오류가 났을 때 저장된다.
+    private static final Set<String> RETRYABLE_CODES = Set.of(
+            ErrorCode.AI_SERVICE_UNAVAILABLE.name(), "DATABASE_UNAVAILABLE"
+    );
+    // 소주제가 하나도 없을 때 남기는 실패 사유. 콘텐츠 생성을 다시 해도 소주제는 새로 생기지 않는다.
+    static final String NO_SUBTOPIC_REASON = "학습 자료에 소주제가 없습니다.";
+    // AI 서버가 "문항을 만들 원문 근거가 0건"일 때 failure_reason에 저장하는 문구다. (AI-API-003)
+    // 주의: ai 저장소 learning_content_service.py의 NO_EVIDENCE_REASON과 글자까지 같아야 한다.
+    // 문구가 달라지면 오류가 나지는 않고, 예전처럼 최대 3회 재시도한다.
+    static final String NO_EVIDENCE_REASON = "문항을 만들 원문 근거가 없습니다.";
+    // 콘텐츠 생성의 422 중 다시 해도 결과가 같은 사유. 이 사유는 자동 재시도하지 않는다.
+    private static final Set<String> PERMANENT_CONTENT_REASONS = Set.of(NO_SUBTOPIC_REASON, NO_EVIDENCE_REASON);
 
     private final SourceProcessingAttemptRepository attempts;
     private final DocumentAiFallbackRepository fallback;
@@ -89,6 +104,8 @@ public class DocumentAiFallbackService {
         boolean failed = attempt.getStatusCode() == SourceProcessingStatus.FAILED;
         // 재시도할지 판단할 때 쓰는 실패 코드. 처음에는 AI 서버가 DB에 저장한 값을 쓴다.
         String failureCode = attempt.getFailureCode();
+        // 같은 422라도 다시 할 가치가 있는지는 실패 사유로 구분한다.
+        String failureReason = attempt.getFailureReason();
         if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
             // AI가 저장한 정리 노트의 문답으로 플래시카드를 만든다. (AI-API-003, 기획서 6-1)
             // 아래 검증이 카드 수도 세므로 반드시 검증보다 먼저 실행한다.
@@ -97,18 +114,26 @@ public class DocumentAiFallbackService {
             var reason = findValidationFailure(sourceId);
             if (reason.isPresent()) {
                 // AI는 완료라고 했지만 결과가 기준에 못 미쳐 실패로 바꾼다.
-                // 이 저장은 DB만 바꾸고, 위에서 읽어 둔 attempt의 실패 코드는 null로 남는다.
-                // 그래서 DB에 저장한 코드를 failureCode에도 담아 아래 재시도 판단에 같은 값을 쓴다.
+                // 이 저장은 DB만 바꾸고, 위에서 읽어 둔 attempt의 실패 코드와 사유는 null로 남는다.
+                // 그래서 DB에 저장한 값을 두 변수에도 담아 아래 재시도 판단에 같은 값을 쓴다.
                 failureCode = ErrorCode.AI_INPUT_UNPROCESSABLE.name();
-                fallback.recordValidationFailure(attemptId, failureCode, reason.get());
+                failureReason = reason.get();
+                fallback.recordValidationFailure(attemptId, failureCode, failureReason);
                 failed = true;
             }
         }
 
         if (failed) {
+            // 처음 보는 코드는 AI 서버와 약속이 어긋났다는 신호일 수 있어 로그로 알린다.
+            // 자료 내용이 섞이지 않도록 사유는 빼고 번호, 단계, 코드만 남긴다.
+            if (isUnknownCode(failureCode)) {
+                log.warn("알 수 없는 AI 실패 코드. 일시 장애로 보고 재시도 대상으로 처리합니다. "
+                        + "sourceId={}, attemptId={}, stage={}, failureCode={}",
+                        sourceId, attemptId, attempt.getStageCode(), failureCode);
+            }
             // 다시 해도 결과가 같은 실패면 새 시도를 등록하지 않고 여기서 끝낸다.
             // 바로 최종 실패해도 회원의 수동 재시도(DOC-API-003)는 가능하다.
-            if (!isRetryable(attempt.getStageCode(), failureCode)) {
+            if (!isRetryable(attempt.getStageCode(), failureCode, failureReason)) {
                 return Optional.of(SourceProcessingStatus.FAILED);
             }
             // 원본·단계별 최초 시도 이후 자동 재시도는 최대 3회다. 소진 후 DOC-API-003의
@@ -129,20 +154,32 @@ public class DocumentAiFallbackService {
     }
 
     // 자동으로 다시 시도할 실패면 true, 바로 최종 실패로 끝낼 실패면 false를 돌려준다.
-    private static boolean isRetryable(SourceProcessingStage stage, String failureCode) {
+    private static boolean isRetryable(SourceProcessingStage stage, String failureCode, String failureReason) {
         // 콘텐츠 생성의 422에는 AI 결과가 기준에 못 미친 경우도 있어 다시 만들면 성공할 수 있다.
         // 그 앞 단계의 422는 청크나 개념이 없는 자료라 결과가 같다.
         if (ErrorCode.AI_INPUT_UNPROCESSABLE.name().equals(failureCode)) {
-            return stage == SourceProcessingStage.CONTENT_GENERATION;
+            // 단, 소주제가 없거나 원문 근거가 0건이면 콘텐츠 생성이라도 결과가 같으므로 다시 하지 않는다.
+            // Set.of()는 null을 찾으면 오류가 나므로, 사유가 없는 경우를 먼저 확인한다.
+            boolean permanentReason = failureReason != null && PERMANENT_CONTENT_REASONS.contains(failureReason);
+            return stage == SourceProcessingStage.CONTENT_GENERATION && !permanentReason;
         }
         // 코드가 없거나 목록에 없는 실패는 일시적인 장애일 수 있어 최대 횟수 안에서 재시도한다.
         return failureCode == null || !NON_RETRYABLE_CODES.contains(failureCode);
     }
 
+    // 코드가 저장돼 있는데 우리가 아는 목록 어디에도 없으면 true.
+    // 코드가 비어 있는 경우(null)는 '모르는 코드'가 아니므로 경고하지 않는다.
+    private static boolean isUnknownCode(String failureCode) {
+        return failureCode != null
+                && !ErrorCode.AI_INPUT_UNPROCESSABLE.name().equals(failureCode)
+                && !RETRYABLE_CODES.contains(failureCode)
+                && !NON_RETRYABLE_CODES.contains(failureCode);
+    }
+
     private Optional<String> findValidationFailure(long sourceId) {
         var topics = fallback.findSubtopicContent(sourceId);
         if (topics.isEmpty()) {
-            return Optional.of("학습 자료에 소주제가 없습니다.");
+            return Optional.of(NO_SUBTOPIC_REASON);
         }
         for (var topic : topics) {
             if (!topic.isNoteReady()) {
