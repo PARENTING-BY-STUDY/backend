@@ -24,6 +24,7 @@ import com.parentingbystudy.backend.festival.core.entity.FestivalContentState;
 import com.parentingbystudy.backend.festival.core.entity.FestivalEventKind;
 import com.parentingbystudy.backend.festival.core.entity.FestivalState;
 import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
+import com.parentingbystudy.backend.festival.core.service.FestivalStartService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyKey;
@@ -83,8 +84,7 @@ class DebugFestivalRunServiceTest {
         service = new DebugFestivalRunService(
                 daughterService,
                 festivalRepository,
-                festivalBracketService,
-                contentGenerationStarter,
+                new FestivalStartService(festivalRepository, festivalBracketService, contentGenerationStarter),
                 adjustmentRepository,
                 idempotencyService,
                 resourceAccessService,

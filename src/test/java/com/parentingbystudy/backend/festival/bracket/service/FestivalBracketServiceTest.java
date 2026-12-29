@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.parentingbystudy.backend.festival.bracket.entity.BracketRound;
@@ -19,6 +22,10 @@ import com.parentingbystudy.backend.festival.bracket.repository.FestivalEntrantR
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchRepository;
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalMatchSideRepository;
 import com.parentingbystudy.backend.festival.bracket.repository.FestivalOpponentRepository;
+import com.parentingbystudy.backend.festival.core.entity.Festival;
+import com.parentingbystudy.backend.festival.core.entity.FestivalContentState;
+import com.parentingbystudy.backend.festival.core.entity.FestivalEventKind;
+import com.parentingbystudy.backend.festival.core.repository.FestivalRepository;
 import com.parentingbystudy.backend.festival.result.entity.FestivalPlace;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -38,10 +45,12 @@ class FestivalBracketServiceTest {
 
     private FestivalBracketService bracketService;
     private boolean fixedFirstSideWins;
+    private FestivalRepository festivalRepository;
 
     @BeforeEach
     void setUp() {
         fixedFirstSideWins = true;
+        festivalRepository = mock(FestivalRepository.class);
         FestivalBracketRandomizer deterministicRandomizer = new FestivalBracketRandomizer() {
             @Override
             public <T> List<T> shuffle(List<T> items) {
@@ -59,7 +68,8 @@ class FestivalBracketServiceTest {
                 inMemoryEntrantRepository(),
                 inMemoryMatchRepository(),
                 inMemoryMatchSideRepository(),
-                deterministicRandomizer
+                deterministicRandomizer,
+                festivalRepository
         );
     }
 
@@ -193,7 +203,8 @@ class FestivalBracketServiceTest {
                 inMemoryEntrantRepository(),
                 inMemoryMatchRepository(),
                 inMemoryMatchSideRepository(),
-                new DefaultFestivalBracketRandomizer()
+                new DefaultFestivalBracketRandomizer(),
+                festivalRepository
         );
         assertThatThrownBy(() -> serviceWithFewOpponents.generateBracket(301L))
                 .isInstanceOf(BusinessException.class)
@@ -213,6 +224,23 @@ class FestivalBracketServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.MATCH_ALREADY_FINISHED);
+    }
+
+    @Test
+    @DisplayName("다음 라운드에 진출할 때만 새 경기의 문제 생성을 시작하고 탈락하면 시작하지 않는다")
+    void startsContentGenerationOnlyWhenNextRoundIsCreated() {
+        Festival festival = Festival.startSelection(1L, 1, FestivalEventKind.PINPOINT, FestivalContentState.COMPLETED);
+        when(festivalRepository.findById(anyLong())).thenReturn(Optional.of(festival));
+
+        FestivalBracket lost = bracketService.generateBracket(303L);
+        bracketService.recordDaughterMatchResult(
+                303L, findDaughterMatch(lost, BracketRound.QUARTERFINAL).getMatchId(), 0, 2, false);
+        verify(festivalRepository, never()).save(any());
+
+        FestivalBracket won = bracketService.generateBracket(304L);
+        bracketService.recordDaughterMatchResult(
+                304L, findDaughterMatch(won, BracketRound.QUARTERFINAL).getMatchId(), 2, 0, true);
+        verify(festivalRepository).save(argThat(saved -> saved.getContentState() == FestivalContentState.PROCESSING));
     }
 
     private FestivalMatch findDaughterMatch(FestivalBracket bracket, BracketRound round) {

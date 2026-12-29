@@ -8,6 +8,7 @@ import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptR
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
+import com.parentingbystudy.backend.learning.content.service.FlashcardCreationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -57,6 +58,7 @@ public class DocumentAiFallbackService {
     private final Clock clock;
     private final int maxRetries;
     private final ApplicationEventPublisher events;
+    private final FlashcardCreationService flashcards;
 
     public record DocumentReady(long sourceId) {
     }
@@ -64,8 +66,10 @@ public class DocumentAiFallbackService {
     public DocumentAiFallbackService(SourceProcessingAttemptRepository attempts,
                                      DocumentAiFallbackRepository fallback, Clock clock,
                                      @Value("${app.ai.max-retries}") int maxRetries,
-                                     ApplicationEventPublisher events) {
+                                     ApplicationEventPublisher events,
+                                     FlashcardCreationService flashcards) {
         this.events = events;
+        this.flashcards = flashcards;
         this.attempts = attempts;
         this.fallback = fallback;
         this.clock = clock;
@@ -103,6 +107,9 @@ public class DocumentAiFallbackService {
         // 같은 422라도 다시 할 가치가 있는지는 실패 사유로 구분한다.
         String failureReason = attempt.getFailureReason();
         if (!failed && attempt.getStageCode() == SourceProcessingStage.CONTENT_GENERATION) {
+            // AI가 저장한 정리 노트의 문답으로 플래시카드를 만든다. (AI-API-003, 기획서 6-1)
+            // 아래 검증이 카드 수도 세므로 반드시 검증보다 먼저 실행한다.
+            flashcards.createFromNotes(sourceId);
             // 문항별 재생성은 AI-API-003에서 끝낸다. 여기서는 저장된 결과로 실제 편성 가능 여부만 확인한다.
             var reason = findValidationFailure(sourceId);
             if (reason.isPresent()) {

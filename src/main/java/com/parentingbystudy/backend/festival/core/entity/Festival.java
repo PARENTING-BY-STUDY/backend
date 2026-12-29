@@ -127,6 +127,34 @@ public class Festival {
                 .build();
     }
 
+    // 다음 라운드 경기가 만들어지면 해당 경기의 문제 생성을 새로 시작한다. (FES-007)
+    public Festival startNextRoundContent() {
+        return retryContent(FestivalContentState.PROCESSING);
+    }
+
+    public Festival completeContent() {
+        return toBuilder()
+                .contentState(FestivalContentState.COMPLETED)
+                .contentFailureReason(null)
+                .contentFailureStep(null)
+                .build();
+    }
+
+    public Festival scheduleContentRetry() {
+        return toBuilder()
+                .contentState(FestivalContentState.PROCESSING)
+                .contentRetryCount(contentRetryCount + 1)
+                .build();
+    }
+
+    public Festival failContent(FestivalFailureStep failureStep, String failureReason) {
+        return toBuilder()
+                .contentState(FestivalContentState.FAILED)
+                .contentFailureStep(failureStep)
+                .contentFailureReason(failureReason)
+                .build();
+    }
+
     public Festival skip() {
         return toBuilder()
                 .eventKind(null)

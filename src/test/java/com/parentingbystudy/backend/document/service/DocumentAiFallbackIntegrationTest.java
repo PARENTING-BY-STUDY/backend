@@ -315,6 +315,99 @@ class DocumentAiFallbackIntegrationTest {
                 """, Integer.class, progress).intValue());
     }
 
+    // 정리 노트의 문답 칸만으로 카드가 만들어지고, 그 카드 수로 편성 가능 여부를 통과하는지 확인한다.
+    @Test
+    void createsFlashcardsFromQaBlocksBeforeValidation() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "광합성 장소 → 엽록체");
+        addQa(topic, 3, "ATP란? → 에너지 저장 물질이다.");
+        addQa(topic, 4, "세포막의 역할은? → 물질의 출입을 조절한다.");
+        // 같은 질문은 한 장만 만들고, 답을 나눌 수 없는 칸은 건너뛴다.
+        addQa(topic, 5, "ATP란? → 다른 설명");
+        addQa(topic, 6, "구분 기호가 없는 글");
+        long id = startGeneration();
+
+        assertEquals(Optional.of(COMPLETED), service.applyResult(id));
+
+        assertEquals(java.util.List.of(
+                "광합성 장소|엽록체", "ATP란?|에너지 저장 물질이다.", "세포막의 역할은?|물질의 출입을 조절한다."),
+                cards(topic));
+        // 카드의 근거는 그 문답 칸의 근거와 같아야 한다.
+        assertEquals(3, jdbc.queryForObject(
+                "SELECT count(*) FROM tbl_flashcard WHERE subtopic_id = ? AND locator_id = ?",
+                Integer.class, topic.id(), topic.locator()).intValue());
+        // 같은 결과가 다시 와도 카드는 늘지 않는다.
+        assertTrue(service.applyResult(id).isEmpty());
+        assertEquals(3, cards(topic).size());
+    }
+
+    // 다른 소주제가 기준에 못 미쳐 재시도해도, 이미 만든 카드가 두 번 생기지 않는지 확인한다.
+    @Test
+    void retryDoesNotDuplicateFlashcards() {
+        var first = addTopic(1);
+        addQa(first, 2, "질문1 → 답1");
+        addQa(first, 3, "질문2 → 답2");
+        addQa(first, 4, "질문3 → 답3");
+        var second = addTopic(2);
+        long id = startGeneration();
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertEquals(3, cards(first).size());
+
+        addQuestions(second, "TIMED_OX", 3);
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+        assertEquals(3, cards(first).size());
+    }
+
+    // 검증에 실패하면 그때까지 만든 카드 2장은 저장된 채 재시도로 넘어간다.
+    // 재시도에서 문답이 늘어나면, 이미 카드가 있는 소주제라도 빠진 카드만 추가해야 한다.
+    @Test
+    void retryAddsOnlyMissingFlashcards() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "질문1 → 답1");
+        addQa(topic, 3, "질문2 → 답2");
+        long id = startGeneration();
+        // 카드 2장으로는 한 칸(3장)을 채울 수 없어 검증에 실패하고 재시도를 기다린다.
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2"), cards(topic));
+
+        addQa(topic, 4, "질문3 → 답3");
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+
+        // 새 문답만 카드로 추가되어 3장이 되고, 앞의 두 장은 다시 만들지 않는다.
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2", "질문3|답3"), cards(topic));
+    }
+
+    // AI 서버가 실패로 기록한 시도에서는 카드를 만들지 않는다.
+    @Test
+    void failedGenerationDoesNotCreateFlashcards() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "질문 → 답");
+        long id = startGeneration();
+        fail(id, "AI_SERVICE_UNAVAILABLE");
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertTrue(cards(topic).isEmpty());
+    }
+
+    // 문답 칸 하나와 그 근거를 넣는다.
+    private void addQa(Topic topic, int no, String content) {
+        long block = jdbc.queryForObject("""
+                INSERT INTO tbl_note_block(subtopic_id,block_no,block_type,render_payload)
+                VALUES (?,?,'QA',jsonb_build_object('content', ?::text)) RETURNING block_id
+                """, Long.class, topic.id(), no, content);
+        jdbc.update("INSERT INTO tbl_note_block_evidence(block_id,locator_id,evidence_excerpt) VALUES (?,?,'근거')",
+                block, topic.locator());
+    }
+
+    // 소주제의 카드를 "앞면|뒷면" 모양으로 읽는다.
+    private java.util.List<String> cards(Topic topic) {
+        return jdbc.queryForList("SELECT term || '|' || meaning FROM tbl_flashcard WHERE subtopic_id = ? ORDER BY card_id",
+                String.class, topic.id());
+    }
+
     private String planState(long game) {
         return jdbc.queryForObject("SELECT plan_state FROM tbl_month_plan WHERE daughter_id = ?", String.class, game);
     }

@@ -287,11 +287,11 @@ class AuthSecurityIntegrationTest {
 
     @Test
     void serviceTokenIsSeparateFromUserJwt() throws Exception {
-        mvc.perform(post("/internal/v1/ai-callbacks/document-processing"))
+        mvc.perform(post("/internal/v1/test/service"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.businessCode").value("SERVICE_AUTH_FAILED"));
-        mvc.perform(bearer(post("/internal/v1/ai-callbacks/document-processing"), sessions.issue(1L)))
+        mvc.perform(bearer(post("/internal/v1/test/service"), sessions.issue(1L)))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.businessCode").value("SERVICE_AUTH_FAILED"));
-        mvc.perform(bearer(post("/internal/v1/ai-callbacks/document-processing"), "test-service-token"))
+        mvc.perform(bearer(post("/internal/v1/test/service"), "test-service-token"))
                 .andExpect(status().isOk());
         mvc.perform(bearer(get("/v1/test/protected"), "test-service-token"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.businessCode").value("AUTH_TOKEN_INVALID"));
@@ -528,7 +528,7 @@ class AuthSecurityIntegrationTest {
             return Map.of("memberId", member.memberId());
         }
 
-        @PostMapping("/internal/v1/ai-callbacks/document-processing")
+        @PostMapping("/internal/v1/test/service")
         void service() {
         }
 

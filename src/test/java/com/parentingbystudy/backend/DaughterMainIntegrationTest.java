@@ -355,6 +355,7 @@ class DaughterMainIntegrationTest {
 
     @Test
     void returnsPersistedEndingAndSubjectProgressForEndedGame() throws Exception {
+        jdbc.execute("TRUNCATE TABLE tbl_ending_catalog CASCADE");
         jdbc.update("""
                 INSERT INTO tbl_ending_catalog(ending_id, ending_code, ending_name, grade_code, priority, access_code)
                 VALUES (901, 'FARMER', '농부', 'E', 1, 'FREE')
