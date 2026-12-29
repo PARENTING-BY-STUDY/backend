@@ -70,10 +70,15 @@ public class FestivalContentClient {
         }
     }
 
+    // 재시도 여부를 구분할 수 있도록 AI 서버 HTTP 상태를 명세 오류 코드로 변환한다. (AI-API-004, DOC-009)
     private static ErrorCode toErrorCode(int status) {
         return switch (status) {
+            case 400 -> ErrorCode.INVALID_INPUT;
+            case 401 -> ErrorCode.SERVICE_AUTH_FAILED;
+            case 403 -> ErrorCode.ACCESS_DENIED;
+            case 404 -> ErrorCode.DOCUMENT_NOT_FOUND;
             case 422 -> ErrorCode.AI_INPUT_UNPROCESSABLE;
-            case 502, 503, 504 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
+            case 408, 429, 502, 503, 504 -> ErrorCode.AI_SERVICE_UNAVAILABLE;
             default -> ErrorCode.INTERNAL_SERVER_ERROR;
         };
     }
