@@ -9,6 +9,7 @@ import com.parentingbystudy.backend.global.security.JwtTokenProvider;
 import com.parentingbystudy.backend.global.security.MemberPrincipal;
 import com.parentingbystudy.backend.member.repository.MemberSecurityRepository;
 import com.parentingbystudy.backend.member.service.MemberSecurityService;
+import com.parentingbystudy.backend.relationship.service.InactivityPenaltyService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,14 +31,16 @@ public class SessionService {
     private final JwtTokenProvider tokenProvider;
     private final Clock clock;
     private final Duration idleTimeout;
+    private final InactivityPenaltyService inactivityPenaltyService;
 
     public SessionService(SessionRepository repository, MemberSecurityService memberService,
-                          JwtTokenProvider tokenProvider, Clock clock,
+                          JwtTokenProvider tokenProvider, Clock clock, InactivityPenaltyService inactivityPenaltyService,
                           @Value("${app.jwt.idle-timeout}") Duration idleTimeout) {
         this.repository = repository;
         this.memberService = memberService;
         this.tokenProvider = tokenProvider;
         this.clock = clock;
+        this.inactivityPenaltyService = inactivityPenaltyService;
         if (idleTimeout.isZero() || idleTimeout.isNegative()) {
             throw new IllegalArgumentException("세션 유휴 만료 시간은 양수여야 합니다.");
         }
@@ -51,10 +54,26 @@ public class SessionService {
 
     @Transactional
     public IssuedSession issueWithExpiry(long memberId) {
-        // 회원별 세션 잠금으로 기존 세션 종료와 새 발급을 한 번에 처리한다.
+        return issueSession(memberId, false);
+    }
+
+    @Transactional
+    public IssuedSession issueForLogin(long memberId) {
+        return issueSession(memberId, true);
+    }
+
+    private IssuedSession issueSession(long memberId, boolean returningLogin) {
+        // 세션의 마지막 활동 확인, 호감도 차감, 기존 세션 교체를 회원별로 직렬화한다.
         repository.lockMemberSessions(memberId);
-        memberService.requireMember(memberId);
+        var member = memberService.requireMember(memberId);
         Instant now = clock.instant();
+        if (returningLogin && member.lastLoginAt() != null) {
+            Instant lastAccess = repository.findFirstByMemberIdOrderByIssuedAtDescSessionIdDesc(memberId)
+                    .map(Session::getLastActivityAt)
+                    .filter(member.lastLoginAt()::isBefore)
+                    .orElse(member.lastLoginAt());
+            inactivityPenaltyService.apply(memberId, lastAccess, now);
+        }
         repository.expireIdleSessions(memberId, now.minus(idleTimeout), now, SessionRevocationReason.EXPIRED);
         repository.revokeActiveSessions(memberId, SessionRevocationReason.REPLACED, now);
         UUID jti = UUID.randomUUID();
