@@ -99,7 +99,9 @@ public class CurriculumRunService {
         // 일시적인 DB 오류 (잠금 대기, 연결 끊김 등)
         if (exception instanceof TransientDataAccessException
                 || exception instanceof DataAccessResourceFailureException
-                || exception instanceof TransactionException) {
+                || exception instanceof TransactionException
+                // 저장 중 연결이 끊긴 경우
+                || exception.getCause() instanceof org.hibernate.TransactionException) {
             return Failure.DATABASE_UNAVAILABLE;
         }
         // 예상하지 못한 오류
