@@ -60,6 +60,7 @@ class EssaySubmissionIntegrationTest {
     private static final long GAME = 4201L;
     private static final long SLOT = 4801L;
     private static final long QUESTION = 4951L;
+    // 모범 답안과 표현이 달라 AI가 필요한 답안으로 장애·재시도 경로를 검증한다.
     private static final String ANSWER = "각 행을 고유하게 식별한다.";
 
     @Autowired
@@ -324,6 +325,44 @@ class EssaySubmissionIntegrationTest {
 
         assertConflict(() -> answer(key, "변경한 답안"), ErrorCode.IDEMPOTENCY_KEY_REUSED);
         verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+    }
+
+    // 직접 채점도 최초 제출 원문과 근거를 보존하고 보상을 한 번만 지급한다. (ACT-API-005)
+    @Test
+    void acceptsIssuedModelAnswerWithoutAiAndReplaysStoredResult() {
+        UUID key = UUID.randomUUID();
+        String original = "  행을   고유하게 식별한다  ";
+        int beforeGold = goldBalance();
+
+        var first = answer(key, original);
+        var replay = answer(key, original);
+
+        assertThat(first.getStatusCode().value()).isEqualTo(200);
+        assertThat(first.getBody().path("correct").asBoolean()).isTrue();
+        assertThat(first.getBody().path("stressDelta").asInt()).isEqualTo(-15);
+        assertThat(replay.getBody()).isEqualTo(first.getBody());
+        assertThat(writtenAnswer()).isEqualTo(original);
+        var saved = mapper.readTree(basis());
+        assertThat(saved.path("gradingStatus").asString()).isEqualTo("CORRECT");
+        assertThat(saved.path("reason").asString()).isEqualTo("핵심어 전체 및 모범 답안 일치");
+        assertThat(saved.path("matchedKeywords")).isEqualTo(mapper.readTree("[\"고유\",\"식별\"]"));
+        assertThat(resultCount()).isOne();
+        assertThat(goldBalance()).isEqualTo(beforeGold + 100);
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void rejectsMeaninglessEssayWithoutAiAndRecordsReason() {
+        int beforeGold = goldBalance();
+        var response = answer(UUID.randomUUID(), "ㅋㅋㅋ");
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody().path("correct").asBoolean()).isFalse();
+        assertThat(response.getBody().path("stressDelta").asInt()).isEqualTo(20);
+        assertThat(mapper.readTree(basis()).path("reason").asString()).isEqualTo("무의미한 입력");
+        assertThat(goldBalance()).isEqualTo(beforeGold);
+        assertThat(resultCount()).isOne();
+        verifyNoInteractions(ai);
     }
 
     @Test

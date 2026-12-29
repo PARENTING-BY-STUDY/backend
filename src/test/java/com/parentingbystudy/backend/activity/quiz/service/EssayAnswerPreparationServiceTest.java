@@ -56,7 +56,8 @@ class EssayAnswerPreparationServiceTest {
 
         assertThat(prepared.requestId()).isEqualTo(REQUEST_ID);
         assertThat(prepared.gradingRequest()).isNull();
-        assertThat(prepared.matchedKeywords()).isEmpty();
+        assertThat(prepared.assessment().decision()).isEqualTo(EssayGradingService.Decision.INCORRECT);
+        assertThat(prepared.assessment().matchedKeywords()).isEmpty();
         verify(slotQuestion).recordFirstEssaySubmission(REQUEST_ID, answer, objectMapper);
     }
 
@@ -68,7 +69,8 @@ class EssayAnswerPreparationServiceTest {
         var prepared = prepare(ANSWER);
 
         assertThat(prepared.requestId()).isEqualTo(REQUEST_ID);
-        assertThat(prepared.matchedKeywords()).containsExactly("예외 조건");
+        assertThat(prepared.assessment().decision()).isEqualTo(EssayGradingService.Decision.NEEDS_AI);
+        assertThat(prepared.assessment().matchedKeywords()).containsExactly("예외 조건");
         assertThat(prepared.gradingRequest()).isEqualTo(new EssayGradingRequest(
                 "101",
                 "예외 조건이 있으면 어떻게 되는가?",
@@ -151,6 +153,26 @@ class EssayAnswerPreparationServiceTest {
     }
 
     // 제출 검증이 끝난 출제 문항과 원본 문항을 준비한다. (ACT-API-005)
+    @Test
+    void gradesWithIssuedKeywordsWithoutChangingTheOriginalAnswer() {
+        String answer = "  예외   조건이 있으면 일반 규칙이 적용되지 않는다  ";
+        prepareValidatedQuestion(answer);
+        when(slotQuestion.getGradingBasis()).thenReturn("""
+                {"gradingSnapshot":{
+                  "modelAnswer":"예외 조건이 있으면 일반 규칙이 적용되지 않는다.",
+                  "keywords":["예외 조건", "일반 규칙"],
+                  "gradingCriteria":"규칙의 적용 제외를 설명해야 한다."
+                }}
+                """);
+
+        var prepared = prepare(answer);
+
+        assertThat(prepared.gradingRequest()).isNull();
+        assertThat(prepared.assessment().decision()).isEqualTo(EssayGradingService.Decision.CORRECT);
+        assertThat(prepared.assessment().matchedKeywords()).containsExactly("예외 조건", "일반 규칙");
+        verify(slotQuestion).recordFirstEssaySubmission(REQUEST_ID, answer, objectMapper);
+    }
+
     private void prepareValidatedQuestion(String answer) {
         when(validationService.validate(1L, 2L, 3L, 101L, REQUEST_ID, answer))
                 .thenReturn(new EssayAnswerValidationService.ValidatedAnswer(slotQuestion, question));

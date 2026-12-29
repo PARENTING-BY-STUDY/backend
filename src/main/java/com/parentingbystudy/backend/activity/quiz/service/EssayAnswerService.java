@@ -97,16 +97,16 @@ public class EssayAnswerService {
 
     // 제출 접수 트랜잭션이 끝난 뒤 준비된 요청으로 AI를 호출한다. (ACT-API-005)
     public Grade gradeAnswer(EssayAnswerPreparationService.PreparedAnswer prepared) {
-        var gradingRequest = prepared.gradingRequest();
-        List<String> matchedKeywords = prepared.matchedKeywords();
-
-        // 빈 답안과 공백만 있는 답안은 접수 단계에서 AI 요청을 생략한다.
-        if (gradingRequest == null) {
-            return new Grade(GradingStatus.INCORRECT, "빈 답안", List.of());
+        var assessment = prepared.assessment();
+        List<String> matchedKeywords = assessment.matchedKeywords();
+        if (assessment.decision() != EssayGradingService.Decision.NEEDS_AI) {
+            GradingStatus status = assessment.decision() == EssayGradingService.Decision.CORRECT
+                    ? GradingStatus.CORRECT : GradingStatus.INCORRECT;
+            return new Grade(status, assessment.reason(), matchedKeywords);
         }
 
         try {
-            var response = gradingClient.grade(gradingRequest);
+            var response = gradingClient.grade(prepared.gradingRequest());
             GradingStatus status = response.correct()
                     ? GradingStatus.CORRECT
                     : GradingStatus.INCORRECT;

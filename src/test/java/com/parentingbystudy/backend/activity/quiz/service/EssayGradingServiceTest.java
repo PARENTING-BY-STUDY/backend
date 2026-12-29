@@ -4,6 +4,8 @@ import com.parentingbystudy.backend.activity.quiz.entity.Question;
 import com.parentingbystudy.backend.activity.quiz.entity.SlotQuestion;
 import com.parentingbystudy.backend.integration.ai.dto.EssayGradingRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -16,20 +18,48 @@ class EssayGradingServiceTest {
 
     private final EssayGradingService service = new EssayGradingService();
 
-    // AI 호출 없이 오답으로 확정할 빈 문자열을 구분한다. (ACT-API-005)
-    // 빈 문자열과 공백만 있는 답안은 AI 채점을 건너뛴다.
-    @Test
-    void skipsAiGradingForBlankAnswers() {
-        assertThat(service.requiresAiGrading("")).isFalse();
-        assertThat(service.requiresAiGrading("   ")).isFalse();
-        assertThat(service.requiresAiGrading("\t\n")).isFalse();
+    private static final String MODEL = "엽록체는 광합성이 일어나는 세포 소기관이다.";
+    private static final String[] KEYWORDS = {"광합성", "세포 소기관"};
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "\t\n", "ㅋㅋㅋ", " ㅎㅎㅎ ", "???"})
+    void rejectsOnlyBlankOrListedMeaninglessInputs(String answer) {
+        var assessment = service.assess(answer, MODEL, KEYWORDS);
+        assertThat(assessment.decision()).isEqualTo(EssayGradingService.Decision.INCORRECT);
+        assertThat(assessment.matchedKeywords()).isEmpty();
     }
 
-    // 앞뒤에 공백이 있어도 내용이 있는 답안은 AI 채점 대상으로 분류한다.
     @Test
-    void requiresAiGradingForNonBlankAnswers() {
-        assertThat(service.requiresAiGrading("정답 예시")).isTrue();
-        assertThat(service.requiresAiGrading("  정답 예시  ")).isTrue();
+    void acceptsModelAnswerWithWhitespaceAndOptionalFinalPeriod() {
+        String[] keywords = {"광합성", "세포  소기관", null, "광합성", " "};
+        var assessment = service.assess("  엽록체는 광합성이 일어나는 세포\t소기관이다  ", MODEL, keywords);
+        assertThat(assessment.decision()).isEqualTo(EssayGradingService.Decision.CORRECT);
+        assertThat(assessment.matchedKeywords()).containsExactly("광합성", "세포 소기관");
+    }
+
+    // 핵심어가 일치해도 부정문, 단어 나열, 추가 설명은 의미를 확인해야 한다.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "엽록체는 광합성이 일어나는 세포 소기관이 아니다.",
+            "광합성, 세포 소기관",
+            "식물 세포에서 빛으로 양분을 만드는 기관이다.",
+            "엽록체에서 광합성이 일어난다.",
+            "엽록체는 광합성이 일어나는 세포 소기관이다. ㅋㅋㅋ",
+            "엽록체는 광합성이 일어나는 세포 소기관이다.."
+    })
+    void defersAmbiguousAnswersToAi(String answer) {
+        assertThat(service.assess(answer, MODEL, KEYWORDS).decision())
+                .isEqualTo(EssayGradingService.Decision.NEEDS_AI);
+    }
+
+    @Test
+    void defersExactAnswerWhenKeywordsAreMissingOrIncomplete() {
+        assertThat(service.assess(MODEL, MODEL, null).decision())
+                .isEqualTo(EssayGradingService.Decision.NEEDS_AI);
+        assertThat(service.assess(MODEL, MODEL, new String[]{"", "  "}).decision())
+                .isEqualTo(EssayGradingService.Decision.NEEDS_AI);
+        assertThat(service.assess(MODEL, MODEL, new String[]{"광합성", "녹색"}).decision())
+                .isEqualTo(EssayGradingService.Decision.NEEDS_AI);
     }
 
     // 답안에 포함된 핵심어만 반환하고 중복되거나 비어 있는 항목은 제외한다.
@@ -37,7 +67,7 @@ class EssayGradingServiceTest {
     void returnsDistinctMatchedKeywords() {
         String[] keywords = {"예외", "조건", "규칙", "예외", null, "", " "};
 
-        var matched = service.findMatchedKeywords("예외 조건이 있다.", keywords);
+        var matched = service.assess("예외 조건이 있다.", "예시", keywords).matchedKeywords();
 
         assertThat(matched).containsExactly("예외", "조건");
     }
@@ -45,8 +75,8 @@ class EssayGradingServiceTest {
     // 등록된 핵심어가 없으면 대조 결과는 빈 목록이다.
     @Test
     void returnsEmptyListWhenKeywordsAreMissing() {
-        assertThat(service.findMatchedKeywords("답안", null)).isEmpty();
-        assertThat(service.findMatchedKeywords("답안", new String[0])).isEmpty();
+        assertThat(service.assess("답안", "예시", null).matchedKeywords()).isEmpty();
+        assertThat(service.assess("답안", "예시", new String[0]).matchedKeywords()).isEmpty();
     }
 
     // 일치하는 핵심어가 없어도 이 단계에서 오답으로 확정하지 않는다.
@@ -54,7 +84,7 @@ class EssayGradingServiceTest {
     void returnsEmptyListWhenNoKeywordsMatch() {
         String[] keywords = {"예외", "조건"};
 
-        assertThat(service.findMatchedKeywords("일반 규칙", keywords)).isEmpty();
+        assertThat(service.assess("일반 규칙", "예시", keywords).matchedKeywords()).isEmpty();
     }
 
     // 원본 문항이 수정돼도 출제 당시 저장한 모범 답안과 채점 기준을 사용한다. (AI-API-007)

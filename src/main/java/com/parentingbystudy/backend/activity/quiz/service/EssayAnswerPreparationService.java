@@ -15,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -28,7 +27,7 @@ public class EssayAnswerPreparationService {
     private final ObjectMapper objectMapper;
     private final EssaySubmissionRepository submissionRepository;
 
-    // 문항 잠금 안에서 제출을 접수하고, AI 호출에 필요한 값만 반환한다. (ACT-API-005)
+    // 문항 잠금 안에서 제출을 접수하고 직접 판정하거나 AI 요청을 준비한다. (ACT-API-005)
     // 호출하는 서비스는 트랜잭션 없이 이 메서드를 호출해야 한다.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PreparedAnswer prepare(
@@ -65,11 +64,6 @@ public class EssayAnswerPreparationService {
             slotQuestion.startEssayRetryAfter500(objectMapper);
         }
 
-        // 빈 답안도 최초 제출 기록을 남기고 AI 호출 없이 오답으로 처리한다.
-        if (!gradingService.requiresAiGrading(answer)) {
-            return new PreparedAnswer(requestId, null, List.of());
-        }
-
         // 최초 채점과 재채점 모두 출제 당시 저장한 기준을 사용한다. (AI-API-007)
         var snapshot = objectMapper.readTree(slotQuestion.getGradingBasis())
                 .path("gradingSnapshot");
@@ -82,19 +76,22 @@ public class EssayAnswerPreparationService {
         }
 
         String[] keywords = objectMapper.treeToValue(snapshot.path("keywords"), String[].class);
-        List<String> matchedKeywords = gradingService.findMatchedKeywords(answer, keywords);
+        String modelAnswer = snapshot.path("modelAnswer").asString();
+        var assessment = gradingService.assess(answer, modelAnswer, keywords);
+        if (assessment.decision() != EssayGradingService.Decision.NEEDS_AI) {
+            return new PreparedAnswer(requestId, null, assessment);
+        }
 
-        // 핵심어가 모두 일치해도 팀 협의 전까지 AI에 최종 판정을 맡긴다.
         EssayGradingRequest gradingRequest = gradingService.createGradingRequest(
                 slotQuestion,
                 validated.question(),
                 answer,
-                snapshot.path("modelAnswer").asString(),
+                modelAnswer,
                 keywords,
                 snapshot.path("gradingCriteria").asString()
         );
 
-        return new PreparedAnswer(requestId, gradingRequest, matchedKeywords);
+        return new PreparedAnswer(requestId, gradingRequest, assessment);
     }
 
     // AI 장애를 사용자에게 전달하기 전에 재시도 대기 상태를 별도로 커밋한다. (ACT-API-005)
@@ -121,7 +118,7 @@ public class EssayAnswerPreparationService {
         target.question().allowEssayRetryAfter500(objectMapper);
     }
 
-    // AI 응답을 받은 후 최종 결과 확정 전에 판정만 별도 트랜잭션에 보존한다.
+    // 직접 채점과 AI 채점 모두 최종 결과 확정 전에 판정을 별도 트랜잭션에 보존한다.
     // 원래 요청 키와 답안이 같은 채점 중 문항에만 기록한다. (ACT-API-005)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void preserveGrade(
@@ -148,11 +145,16 @@ public class EssayAnswerPreparationService {
     }
 
     // 트랜잭션 종료 후에도 출제 문항 엔티티를 다시 조회하지 않고 채점할 수 있다.
-    // 빈 답안이면 gradingRequest가 null이다.
     public record PreparedAnswer(
             UUID requestId,
             EssayGradingRequest gradingRequest,
-            List<String> matchedKeywords
+            EssayGradingService.Assessment assessment
     ) {
+        public PreparedAnswer {
+            if ((assessment.decision() == EssayGradingService.Decision.NEEDS_AI)
+                    != (gradingRequest != null)) {
+                throw new IllegalArgumentException("채점 방식과 AI 요청이 일치하지 않습니다.");
+            }
+        }
     }
 }
