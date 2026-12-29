@@ -3,6 +3,8 @@ package com.parentingbystudy.backend.festival.content.service;
 import com.parentingbystudy.backend.festival.content.repository.FestivalContentGenerationRepository;
 import com.parentingbystudy.backend.festival.core.entity.FestivalFailureStep;
 import com.parentingbystudy.backend.festival.core.service.FestivalConstants;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.integration.ai.client.FestivalContentClient;
 import com.parentingbystudy.backend.integration.ai.dto.FestivalContentRequest;
 import com.parentingbystudy.backend.integration.ai.dto.FestivalContentResponse;
@@ -11,10 +13,16 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 
 // 수확제 문제 생성 실행 (AI-API-004)
 // AI 응답을 기다리는 동안 수확제 행을 잠그지 않도록 @Transactional 없이 실행한다.
@@ -25,6 +33,11 @@ public class FestivalContentRunService {
     private static final String SCOPE_FAILED = "학습한 내용을 불러오지 못했습니다.";
     private static final String GENERATION_FAILED = "AI가 문제를 만들지 못했습니다.";
     private static final String VALIDATION_FAILED = "만든 문제가 출제 기준에 맞지 않습니다.";
+    // 일시적 AI 장애와 재생성으로 해결될 수 있는 422만 자동 재시도한다. (DOC-009)
+    private static final Set<ErrorCode> RETRYABLE_GENERATION_ERRORS = Set.of(
+            ErrorCode.AI_SERVICE_UNAVAILABLE,
+            ErrorCode.AI_INPUT_UNPROCESSABLE
+    );
 
     private final FestivalContentGenerationRepository generationRepository;
     private final FestivalContentStateService stateService;
@@ -89,9 +102,10 @@ public class FestivalContentRunService {
             failureReason = VALIDATION_FAILED;
             stateService.complete(target, response.content(), subtopicIds);
         } catch (RuntimeException exception) {
-            log.warn("수확제 문제 생성 실패. festivalId={}, matchId={}, step={}, cause={}",
-                    target.festivalId(), target.matchId(), step, exception.toString());
-            int retryCount = stateService.recordFailure(target, step, failureReason);
+            boolean retryable = isRetryable(step, exception);
+            log.warn("수확제 문제 생성 실패. festivalId={}, matchId={}, step={}, retryable={}, cause={}",
+                    target.festivalId(), target.matchId(), step, retryable, exception.toString());
+            int retryCount = stateService.recordFailure(target, step, failureReason, retryable);
             if (retryCount > 0) {
                 Duration delay = retryDelays.get(Math.min(retryCount, retryDelays.size()) - 1);
                 retryAtByFestivalId.put(target.festivalId(), clock.instant().plus(delay));
@@ -107,6 +121,37 @@ public class FestivalContentRunService {
             return learned;
         }
         return List.of(generationRepository.findFirstUploadedSubtopicId(target.daughterId())
-                .orElseThrow(() -> new IllegalStateException("출제할 소주제가 없습니다.")));
+                .orElseThrow(() -> new BusinessException(ErrorCode.SUBTOPIC_NOT_FOUND)));
+    }
+
+    // 다시 시도해도 같은 결과가 나오는 오류는 즉시 실패로 끝낸다. (DOC-009)
+    private static boolean isRetryable(FestivalFailureStep step, RuntimeException exception) {
+        return switch (step) {
+            case SCOPE_LOOKUP -> isTransientFailure(exception);
+            case GENERATION -> exception instanceof BusinessException business
+                    && RETRYABLE_GENERATION_ERRORS.contains(business.getErrorCode());
+            case VALIDATION -> isInvalidContent(exception) || isTransientFailure(exception);
+        };
+    }
+
+    private static boolean isInvalidContent(Throwable exception) {
+        return hasCause(exception, IllegalArgumentException.class)
+                || hasCause(exception, DataIntegrityViolationException.class);
+    }
+
+    private static boolean isTransientFailure(Throwable exception) {
+        return hasCause(exception, TransientDataAccessException.class)
+                || hasCause(exception, RecoverableDataAccessException.class)
+                || hasCause(exception, DataAccessResourceFailureException.class)
+                || hasCause(exception, TransactionException.class);
+    }
+
+    private static boolean hasCause(Throwable exception, Class<? extends Throwable> type) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

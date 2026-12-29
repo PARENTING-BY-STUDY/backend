@@ -51,17 +51,22 @@ public class FestivalContentStateService {
     }
 
     /**
-     * 실패를 기록하고 자동 재시도 횟수를 모두 쓰면 최종 실패로 바꾼다.
+     * 실패를 기록하고 재시도할 수 없거나 자동 재시도 횟수를 모두 쓰면 최종 실패로 바꾼다.
      *
      * @return 자동 재시도가 남아 있으면 이번이 몇 번째 재시도인지, 더 처리할 필요가 없으면 0
      */
     @Transactional
-    public int recordFailure(FestivalContentTarget target, FestivalFailureStep step, String reason) {
+    public int recordFailure(
+            FestivalContentTarget target,
+            FestivalFailureStep step,
+            String reason,
+            boolean retryable
+    ) {
         Festival festival = findGenerating(target).orElse(null);
         if (festival == null) {
             return 0;
         }
-        if (festival.getContentRetryCount() >= maxRetries) {
+        if (!retryable || festival.getContentRetryCount() >= maxRetries) {
             festivalRepository.save(festival.failContent(step, reason));
             return 0;
         }

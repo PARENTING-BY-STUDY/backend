@@ -1,6 +1,7 @@
 package com.parentingbystudy.backend.festival.content.service;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -58,7 +59,7 @@ class FestivalContentRunServiceTest {
     @DisplayName("재시도는 10초, 30초, 60초를 기다린 뒤에만 다시 요청한다")
     void waitsBeforeEachRetry() {
         given(generationRepository.findTargets()).willReturn(List.of(FIRST));
-        given(stateService.recordFailure(any(), any(), any())).willReturn(1, 2, 3, 0);
+        given(stateService.recordFailure(any(), any(), any(), anyBoolean())).willReturn(1, 2, 3, 0);
 
         runAt(0);
         verify(client, times(1)).generate(any());

@@ -83,7 +83,17 @@ class FestivalContentClientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"503,AI_SERVICE_UNAVAILABLE", "422,AI_INPUT_UNPROCESSABLE", "401,INTERNAL_SERVER_ERROR"})
+    @CsvSource({
+            "400,INVALID_INPUT",
+            "401,SERVICE_AUTH_FAILED",
+            "403,ACCESS_DENIED",
+            "404,DOCUMENT_NOT_FOUND",
+            "422,AI_INPUT_UNPROCESSABLE",
+            "500,INTERNAL_SERVER_ERROR",
+            "502,AI_SERVICE_UNAVAILABLE",
+            "503,AI_SERVICE_UNAVAILABLE",
+            "504,AI_SERVICE_UNAVAILABLE"
+    })
     @DisplayName("AI 서버 오류를 업무 오류로 변환한다")
     void convertsErrors(int status, ErrorCode expected) {
         respond(status, "{}", 0);
