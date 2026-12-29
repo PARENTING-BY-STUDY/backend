@@ -28,6 +28,7 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -35,12 +36,17 @@ import org.testcontainers.utility.DockerImageName;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 
 import static com.parentingbystudy.backend.document.entity.SourceProcessingStage.CONCEPT_EXTRACTION;
 import static com.parentingbystudy.backend.document.entity.SourceProcessingStage.CONTENT_GENERATION;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
@@ -111,7 +117,7 @@ class AiStageRunIntegrationTest {
             return null;
         }).when(conceptClient).extract(sourceId(), attemptId);
 
-        conceptService.runPending();
+        runConceptExtraction();
 
         verify(conceptClient).extract(sourceId(), attemptId);
         assertThat(status(attemptId)).isEqualTo("COMPLETED");
@@ -130,7 +136,7 @@ class AiStageRunIntegrationTest {
         long attemptId = pending(source, CONCEPT_EXTRACTION, 1, 0);
         doThrow(new BusinessException(code)).when(conceptClient).extract(sourceId(), attemptId);
 
-        conceptService.runPending();
+        runConceptExtraction();
 
         assertThat(failureCode(attemptId)).isEqualTo(code.name());
         assertThat(stageStatuses("CONCEPT_EXTRACTION"))
@@ -147,7 +153,7 @@ class AiStageRunIntegrationTest {
             return null;
         }).when(conceptClient).extract(sourceId(), attemptId);
 
-        conceptService.runPending();
+        runConceptExtraction();
 
         assertThat(stageStatuses("CONCEPT_EXTRACTION")).containsExactly("FAILED", "PENDING");
         assertThat(stageStatuses("CURRICULUM")).isEmpty();
@@ -162,32 +168,49 @@ class AiStageRunIntegrationTest {
         doThrow(new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR))
                 .when(conceptClient).extract(sourceId(), failedId);
 
-        conceptService.runPending();
+        runConceptExtraction();
 
         assertThat(status(failedId)).isEqualTo("FAILED");
         assertThat(status(nextId)).isEqualTo("COMPLETED");
     }
 
-    // 4-1. 응답을 기다리는 동안 다음 회차가 와도 다른 자료를 요청하지 않음
+    // 4-1. 세 건까지 함께 실행하고, 한 건이 끝나면 기다리던 자료를 바로 실행
     @Test
-    void nextRunIsSkippedWhileWaiting() {
-        Source next = saveSource();
-        long runningId = pending(source, CONCEPT_EXTRACTION, 1, 0);
-        long nextId = pending(next, CONCEPT_EXTRACTION, 1, 0);
-        doAnswer(invocation -> {
+    void runsUpToThreeAtOnceAndFillsEmptySlot() throws Exception {
+        CountDownLatch firstDone = new CountDownLatch(1);
+        CountDownLatch othersDone = new CountDownLatch(1);
+        List<Long> ids = new ArrayList<>();
+        for (int order = 0; order < 4; order++) {
+            Source target = saveSource();
+            long attemptId = pending(target, CONCEPT_EXTRACTION, 1, 0);
+            CountDownLatch done = order == 0 ? firstDone : othersDone;
+            doAnswer(invocation -> done.await(10, SECONDS))
+                    .when(conceptClient).extract(target.getSourceId(), attemptId);
+            ids.add(attemptId);
+        }
+
+        try {
             conceptScheduler.runPending();
-            verify(conceptClient, never()).extract(next.getSourceId(), nextId);
-            assertThat(status(nextId)).isEqualTo("PENDING");
-            return null;
-        }).when(conceptClient).extract(sourceId(), runningId);
+            await().untilAsserted(() -> assertThat(statuses(ids))
+                    .containsExactly("PROCESSING", "PROCESSING", "PROCESSING", "PENDING"));
 
-        conceptScheduler.runPending();
+            // 빈자리가 없으면 다음 회차에도 대기
+            conceptScheduler.runPending();
+            assertThat(statuses(ids)).last().isEqualTo("PENDING");
 
-        assertThat(status(runningId)).isEqualTo("COMPLETED");
-        assertThat(status(nextId)).isEqualTo("COMPLETED");
+            firstDone.countDown();
+            await().untilAsserted(() -> {
+                conceptScheduler.runPending();
+                assertThat(statuses(ids)).containsExactly("COMPLETED", "PROCESSING", "PROCESSING", "PROCESSING");
+            });
+        } finally {
+            firstDone.countDown();
+            othersDone.countDown();
+        }
+        await().untilAsserted(() -> assertThat(statuses(ids)).containsOnly("COMPLETED"));
     }
 
-    // 4-2. 순서를 오래 기다린 작업도 실행 중에 시간 초과로 끝나지 않음
+    // 4-2. 순서를 오래 기다린 작업도 실행 중에 시간 초과로 끝나거나 두 번 요청되지 않음
     @Test
     void longWaitedAttemptIsNotTimedOutWhileRunning() {
         long attemptId = pending(source, CONCEPT_EXTRACTION, 1, 20 * 60);
@@ -196,8 +219,9 @@ class AiStageRunIntegrationTest {
             return null;
         }).when(conceptClient).extract(sourceId(), attemptId);
 
-        conceptScheduler.runPending();
+        runConceptExtraction();
 
+        verify(conceptClient).extract(sourceId(), attemptId);
         assertThat(stageStatuses("CONCEPT_EXTRACTION")).containsExactly("COMPLETED");
     }
 
@@ -328,6 +352,13 @@ class AiStageRunIntegrationTest {
         assertThat(status(runningId)).isEqualTo("PROCESSING");
     }
 
+    // 개념 추출 실행 후 모두 끝날 때까지 대기
+    private void runConceptExtraction() {
+        conceptService.runPending();
+        Set<?> runningIds = (Set<?>) ReflectionTestUtils.getField(conceptService, "runningIds");
+        await().until(() -> runningIds.isEmpty());
+    }
+
     private Source saveSource() {
         String hash = UUID.randomUUID().toString().replace("-", "").repeat(2);
         return sources.save(new Source(hash, FileFormat.PDF, 100, 1, "test.pdf"));
@@ -350,6 +381,10 @@ class AiStageRunIntegrationTest {
     private String status(long attemptId) {
         return jdbc.queryForObject("SELECT status_code FROM tbl_source_processing_attempt WHERE source_attempt_id = ?",
                 String.class, attemptId);
+    }
+
+    private List<String> statuses(List<Long> attemptIds) {
+        return attemptIds.stream().map(id -> status(id)).toList();
     }
 
     private String failureCode(long attemptId) {
