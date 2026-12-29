@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -67,8 +68,20 @@ public class ConceptExtractionRunService {
             }
             // 중복 실행 방지
             if (runningIds.add(attemptId)) {
-                executor.execute(() -> runAndRelease(attemptId));
+                submit(attemptId);
             }
+        }
+    }
+
+    // 별도 스레드에 실행 요청
+    private void submit(long attemptId) {
+        try {
+            executor.execute(() -> runAndRelease(attemptId));
+        } catch (TaskRejectedException exception) {
+            // 거절 시 자리 반납 (다음 회차에 실행)
+            runningIds.remove(attemptId);
+            log.warn("개념 추출 실행 요청 거절. attemptId={}, cause={}",
+                    attemptId, exception.getClass().getSimpleName());
         }
     }
 
