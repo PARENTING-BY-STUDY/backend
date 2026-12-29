@@ -115,6 +115,38 @@ class ArchivedNoteDeletionIntegrationTest {
     }
 
     @Test
+    void rejectsMalformedKeyWithoutDeleting() throws Exception {
+        // 요청 키는 UUID 형식이어야 한다. 형식이 틀리면 삭제하지 않고 400으로 알린다.
+        deleteNote(1, "11", "not-a-uuid")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("Idempotency-Key"));
+        // 두 회원의 보관 노트가 모두 그대로 남아 있다.
+        assertThat(count("tbl_archived_note")).isEqualTo(2);
+    }
+
+    @Test
+    void keyOfFailedRequestCanBeUsedAgain() throws Exception {
+        // 실패한 요청(403, 404)은 키를 차지하지 않는다. 그래서 같은 키로 다시 요청할 수 있다.
+        String key = UUID.randomUUID().toString();
+        // 회원 2의 노트라서 403. 같은 키로 다시 보내도 409가 아니라 똑같이 403이다.
+        for (int i = 0; i < 2; i++) {
+            deleteNote(1, "21", key)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.businessCode").value("ARCHIVED_NOTE_ACCESS_DENIED"));
+        }
+        // 없는 노트라서 404. 앞에서 403으로 실패한 키를 그대로 써도 키 재사용 오류(409)가 나지 않는다.
+        deleteNote(1, "999", key)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.businessCode").value("ARCHIVED_NOTE_NOT_FOUND"));
+        assertThat(count("tbl_archived_note")).isEqualTo(2);
+
+        // 두 번 실패한 같은 키로 본인 노트를 지우면 정상으로 삭제된다.
+        deleteNote(1, "11", key).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForList("SELECT archived_note_id FROM tbl_archived_note", Long.class)).containsExactly(21L);
+    }
+
+    @Test
     void concurrentDeletionsSucceedOnlyOnce() throws Exception {
         int materials = count("tbl_member_material");
         // 한 번 로그인한 화면에서 삭제 버튼을 연달아 누른 상황이다. 새로 로그인하면 이전 로그인이 풀리므로 토큰은 하나만 쓴다.
