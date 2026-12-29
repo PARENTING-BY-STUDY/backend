@@ -4,10 +4,16 @@ import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.entity.Source;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 
 public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, Long> {
+
+    // 회원별 자료 한도 잠금 (업로드·재시도 동시 요청 시 한 건씩 처리)
+    @Query(value = "SELECT CAST(pg_advisory_xact_lock(hashtextextended(CONCAT('document-upload:', :memberId), 0)) AS text)",
+            nativeQuery = true)
+    String lockMember(@Param("memberId") long memberId);
 
     // 회원이 같은 공통 원본으로 등록한 과목을 조회한다. 삭제한 과목도 포함한다.
     Optional<MemberMaterial> findByMemberIdAndSource(Long memberId, Source source);
