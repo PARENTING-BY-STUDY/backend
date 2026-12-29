@@ -7,7 +7,7 @@ import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.integration.ai.client.FestivalContentClient;
 import com.parentingbystudy.backend.integration.ai.dto.FestivalContentRequest;
-import com.parentingbystudy.backend.integration.ai.dto.FestivalContentResponse;
+import com.parentingbystudy.backend.integration.ai.dto.FestivalContentResponse.Content;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -33,6 +34,7 @@ public class FestivalContentRunService {
     private static final String SCOPE_FAILED = "학습한 내용을 불러오지 못했습니다.";
     private static final String GENERATION_FAILED = "AI가 문제를 만들지 못했습니다.";
     private static final String VALIDATION_FAILED = "만든 문제가 출제 기준에 맞지 않습니다.";
+    private static final String SAVE_FAILED = "만든 문제를 저장하지 못했습니다.";
     // 일시적 AI 장애와 재생성으로 해결될 수 있는 422만 자동 재시도한다. (DOC-009)
     private static final Set<ErrorCode> RETRYABLE_GENERATION_ERRORS = Set.of(
             ErrorCode.AI_SERVICE_UNAVAILABLE,
@@ -45,8 +47,9 @@ public class FestivalContentRunService {
     private final Clock clock;
     private final List<Duration> retryDelays;
 
-    // 재시도 대기 시각은 DB에 없으므로 메모리에 둔다. 서버를 재시작하면 기다리지 않고 바로 재시도한다.
-    private final Map<Long, Instant> retryAtByFestivalId = new ConcurrentHashMap<>();
+    // 재시도 대기 시각과 성공한 단계의 결과는 DB 컬럼이 없으므로 메모리에 둔다.
+    // 서버를 재시작하면 처음부터 안전하게 다시 진행한다. (FES-007, DOC-009)
+    private final Map<Long, RetryState> retryStateByFestivalId = new ConcurrentHashMap<>();
 
     public FestivalContentRunService(
             FestivalContentGenerationRepository generationRepository,
@@ -63,18 +66,29 @@ public class FestivalContentRunService {
     }
 
     public void runPending() {
-        for (FestivalContentTarget target : generationRepository.findTargets()) {
-            Instant retryAt = retryAtByFestivalId.get(target.festivalId());
-            if (retryAt != null && clock.instant().isBefore(retryAt)) {
+        List<FestivalContentTarget> targets = generationRepository.findTargets();
+        Set<Long> activeFestivalIds = targets.stream()
+                .map(FestivalContentTarget::festivalId)
+                .collect(Collectors.toSet());
+        retryStateByFestivalId.keySet().retainAll(activeFestivalIds);
+
+        for (FestivalContentTarget target : targets) {
+            RetryState cached = retryStateByFestivalId.get(target.festivalId());
+            if (cached != null && !cached.target().equals(target)) {
+                // 다음 라운드 진출이나 디버그 교체로 대상 경기가 바뀌었으면 이전 단계 결과를 버린다.
+                retryStateByFestivalId.remove(target.festivalId());
+                cached = null;
+            }
+            if (cached != null && cached.retryAt() != null && clock.instant().isBefore(cached.retryAt())) {
                 continue;
             }
-            retryAtByFestivalId.remove(target.festivalId());
             // 앞선 생성을 기다리는 동안 교체되거나 끝난 수확제에는 AI를 호출하지 않는다. (DBG-API-004)
             if (!generationRepository.findTargets().contains(target)) {
+                retryStateByFestivalId.remove(target.festivalId());
                 continue;
             }
             try {
-                run(target);
+                run(target, cached);
             } catch (RuntimeException exception) {
                 // 상태를 저장하지 못한 수확제는 다음 실행에서 다시 처리하고 나머지는 계속 진행한다.
                 log.error("수확제 문제 생성 상태 저장 실패. festivalId={}", target.festivalId(), exception);
@@ -82,33 +96,58 @@ public class FestivalContentRunService {
         }
     }
 
-    // 출제 범위 조회 → AI 생성 → 검증·저장 순서로 진행하며 실패한 단계를 기록한다. (ERD 44)
-    private void run(FestivalContentTarget target) {
+    // 출제 범위 조회 → AI 생성 → 검증·저장 순서로 진행하며 성공한 단계 결과는 재시도 시 재사용한다. (FES-007, DOC-009)
+    private void run(FestivalContentTarget target, RetryState cached) {
         FestivalFailureStep step = FestivalFailureStep.SCOPE_LOOKUP;
         String failureReason = SCOPE_FAILED;
+        List<Long> subtopicIds = cached != null ? cached.subtopicIds() : null;
+        Content content = cached != null ? cached.content() : null;
         try {
-            List<Long> subtopicIds = findSubtopicIds(target);
+            if (subtopicIds == null) {
+                subtopicIds = findSubtopicIds(target);
+            }
 
             step = FestivalFailureStep.GENERATION;
             failureReason = GENERATION_FAILED;
-            FestivalContentResponse response = client.generate(new FestivalContentRequest(
-                    String.valueOf(target.daughterId()),
-                    target.gameYear(),
-                    target.eventKind().name(),
-                    subtopicIds.stream().map(String::valueOf).toList()
-            ));
+            if (content == null) {
+                content = client.generate(new FestivalContentRequest(
+                        String.valueOf(target.daughterId()),
+                        target.gameYear(),
+                        target.eventKind().name(),
+                        subtopicIds.stream().map(String::valueOf).toList()
+                )).content();
+            }
 
             step = FestivalFailureStep.VALIDATION;
             failureReason = VALIDATION_FAILED;
-            stateService.complete(target, response.content(), subtopicIds);
+            stateService.complete(target, content, subtopicIds);
+            retryStateByFestivalId.remove(target.festivalId());
         } catch (RuntimeException exception) {
             boolean retryable = isRetryable(step, exception);
+            String resolvedReason = step == FestivalFailureStep.VALIDATION && !isInvalidContent(exception)
+                    ? SAVE_FAILED : failureReason;
             log.warn("수확제 문제 생성 실패. festivalId={}, matchId={}, step={}, retryable={}, cause={}",
                     target.festivalId(), target.matchId(), step, retryable, exception.toString());
-            int retryCount = stateService.recordFailure(target, step, failureReason, retryable);
+
+            // 검증 실패(규격·근거 불량)는 응답 자체가 잘못됐으므로 AI 결과를 버리고 출제 범위만 재사용한다.
+            Content reusableContent = step == FestivalFailureStep.VALIDATION && isInvalidContent(exception)
+                    ? null : content;
+            if (retryable && (subtopicIds != null || reusableContent != null)) {
+                // 실패 기록 저장 자체가 일시적 DB 장애로 실패해도 이미 확보한 단계 결과는 보존한다.
+                retryStateByFestivalId.put(
+                        target.festivalId(), new RetryState(target, subtopicIds, reusableContent, null));
+            } else {
+                retryStateByFestivalId.remove(target.festivalId());
+            }
+
+            int retryCount = stateService.recordFailure(target, step, resolvedReason, retryable);
             if (retryCount > 0) {
                 Duration delay = retryDelays.get(Math.min(retryCount, retryDelays.size()) - 1);
-                retryAtByFestivalId.put(target.festivalId(), clock.instant().plus(delay));
+                Instant retryAt = clock.instant().plus(delay);
+                retryStateByFestivalId.put(
+                        target.festivalId(), new RetryState(target, subtopicIds, reusableContent, retryAt));
+            } else {
+                retryStateByFestivalId.remove(target.festivalId());
             }
         }
     }
@@ -153,5 +192,13 @@ public class FestivalContentRunService {
             }
         }
         return false;
+    }
+
+    private record RetryState(
+            FestivalContentTarget target,
+            List<Long> subtopicIds,
+            Content content,
+            Instant retryAt
+    ) {
     }
 }
