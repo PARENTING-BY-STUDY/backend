@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -224,6 +225,58 @@ class FestivalContentGenerationIntegrationTest {
         retryService.retryContent(member, game, 2);
         runService.runPending();
         assertThat(contentState()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("인증 오류 등 재시도할 수 없는 AI 오류는 대기 없이 즉시 최종 실패로 바꾼다")
+    void failsImmediatelyOnNonRetryableAiError() {
+        willThrow(new BusinessException(ErrorCode.SERVICE_AUTH_FAILED)).given(client).generate(any());
+        selectionService.selectEvent(member, game, 2, "PINPOINT");
+
+        runService.runPending();
+
+        assertThat(contentState()).isEqualTo("FAILED");
+        assertThat(festivalColumn("content_retry_count")).isEqualTo("0");
+        assertThat(festivalColumn("content_failure_step")).isEqualTo("GENERATION");
+        runService.runPending();
+        verify(client, times(1)).generate(any());
+
+        doReturn(response(FestivalEventKind.PINPOINT, content(FestivalEventKind.PINPOINT)))
+                .when(client).generate(any());
+        retryService.retryContent(member, game, 2);
+        runService.runPending();
+        assertThat(contentState()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("출제할 자료와 소주제가 전혀 없으면 AI를 호출하지 않고 즉시 최종 실패로 바꾼다")
+    void failsImmediatelyWhenNoSubtopicExists() {
+        jdbc.update("DELETE FROM tbl_member_material WHERE member_id = ?", member);
+        selectionService.selectEvent(member, game, 2, "PINPOINT");
+
+        runService.runPending();
+
+        assertThat(contentState()).isEqualTo("FAILED");
+        assertThat(festivalColumn("content_retry_count")).isEqualTo("0");
+        assertThat(festivalColumn("content_failure_step")).isEqualTo("SCOPE_LOOKUP");
+        verify(client, never()).generate(any());
+    }
+
+    @Test
+    @DisplayName("AI 구성 불가(422) 오류는 자동 재시도 후 정상 응답을 받으면 완료로 복구한다")
+    void retriesAndRecoversOnUnprocessableAiError() {
+        given(client.generate(any()))
+                .willThrow(new BusinessException(ErrorCode.AI_INPUT_UNPROCESSABLE))
+                .willReturn(response(FestivalEventKind.PINPOINT, content(FestivalEventKind.PINPOINT)));
+        selectionService.selectEvent(member, game, 2, "PINPOINT");
+
+        runService.runPending();
+        assertThat(contentState()).isEqualTo("PROCESSING");
+        assertThat(festivalColumn("content_retry_count")).isEqualTo("1");
+
+        runService.runPending();
+        assertThat(contentState()).isEqualTo("COMPLETED");
+        verify(client, times(2)).generate(any());
     }
 
     @Test
