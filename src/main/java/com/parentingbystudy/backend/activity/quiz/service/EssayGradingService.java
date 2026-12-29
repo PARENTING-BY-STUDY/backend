@@ -7,34 +7,54 @@ import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 public class EssayGradingService {
 
-    // 빈 문자열은 AI 채점 없이 오답으로 확정한다. (ACT-API-005)
-    // 팀 협의 전까지 공백만 입력한 답안도 같은 기준을 적용한다.
-    public boolean isBlankAnswer(String answer) {
-        return answer.isBlank();
+    private static final Set<String> MEANINGLESS_ANSWERS = Set.of("ㅋㅋㅋ", "ㅎㅎㅎ", "???");
+    private static final Pattern SPACES = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+
+    public enum Decision {
+        CORRECT, INCORRECT, NEEDS_AI
     }
 
-    // 핵심어가 모두 포함돼도 문장의 의미가 반대일 수 있다.
-    // 팀 협의 전까지 공백이 아닌 답안은 핵심어 대조 후 AI에 최종 판정을 맡긴다. (AI-API-007)
-    public boolean requiresAiGrading(String answer) {
-        return !isBlankAnswer(answer);
+    public record Assessment(Decision decision, String reason, List<String> matchedKeywords) {
     }
 
-    // 문항에 등록된 핵심어 중 답안에 그대로 포함된 항목을 찾는다.
-    // 핵심어 대조 결과는 이후 정오 판정과 채점 근거 작성에 사용한다. (ACT-API-005)
-    public List<String> findMatchedKeywords(String answer, String[] keywords) {
-        if (keywords == null || keywords.length == 0) {
-            return List.of();
+    // 제출 원문은 보존하고 비교할 때만 공백과 끝 마침표 하나를 정리한다. (ACT-API-005)
+    public Assessment assess(String answer, String modelAnswer, String[] keywords) {
+        String input = normalizeSpaces(answer);
+        if (input.isEmpty()) {
+            return new Assessment(Decision.INCORRECT, "빈 답안", List.of());
+        }
+        if (MEANINGLESS_ANSWERS.contains(input)) {
+            return new Assessment(Decision.INCORRECT, "무의미한 입력", List.of());
         }
 
-        return Arrays.stream(keywords)
-                .filter(keyword -> keyword != null && !keyword.isBlank())
-                .filter(answer::contains)
+        List<String> required = keywords == null ? List.of() : Arrays.stream(keywords)
+                .filter(keyword -> keyword != null)
+                .map(this::normalizeSpaces)
+                .filter(keyword -> !keyword.isEmpty())
                 .distinct()
                 .toList();
+        List<String> matched = required.stream().filter(input::contains).toList();
+
+        // 핵심어가 모두 들어간 부정문이나 핵심어가 없는 동의어 답안은 의미 판정이 필요하다.
+        if (!required.isEmpty() && matched.size() == required.size()
+                && withoutFinalPeriod(input).equals(withoutFinalPeriod(normalizeSpaces(modelAnswer)))) {
+            return new Assessment(Decision.CORRECT, "핵심어 전체 및 모범 답안 일치", matched);
+        }
+        return new Assessment(Decision.NEEDS_AI, null, matched);
+    }
+
+    private String normalizeSpaces(String text) {
+        return SPACES.matcher(text).replaceAll(" ").strip();
+    }
+
+    private String withoutFinalPeriod(String text) {
+        return text.endsWith(".") ? text.substring(0, text.length() - 1) : text;
     }
 
     // 출제 당시 본문과 저장된 채점 기준으로 AI 요청을 만든다. (AI-API-007)

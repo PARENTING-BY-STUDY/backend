@@ -36,7 +36,8 @@ class EssayAnswerServiceTest {
         return new EssayAnswerPreparationService.PreparedAnswer(
                 UUID.fromString("12345678-1234-4234-8234-123456789abc"),
                 request,
-                List.of(matchedKeywords)
+                new EssayGradingService.Assessment(
+                        EssayGradingService.Decision.NEEDS_AI, null, List.of(matchedKeywords))
         );
     }
 
@@ -118,10 +119,24 @@ class EssayAnswerServiceTest {
         verifyNoMoreInteractions(preparationService, gradingClient);
     }
 
+    @Test
+    void returnsLocalCorrectGradeWithoutCallingAi() {
+        var assessment = new EssayGradingService().assess("모범 답안", "모범 답안.", new String[]{"모범"});
+        var prepared = new EssayAnswerPreparationService.PreparedAnswer(UUID.randomUUID(), null, assessment);
+
+        var grade = service.gradeAnswer(prepared);
+
+        assertThat(grade.status()).isEqualTo(GradingStatus.CORRECT);
+        assertThat(grade.reason()).isEqualTo(assessment.reason());
+        assertThat(grade.matchedKeywords()).containsExactly("모범");
+        verifyNoInteractions(gradingClient);
+    }
+
     // 제출 준비 단계에서 빈 답안으로 판정되면 AI 호출 없이 오답으로 처리한다. (ACT-API-005)
     @Test
     void rejectsBlankAnswerWithoutCallingAi() {
-        var grade = service.gradeAnswer(prepared(null));
+        var grade = service.gradeAnswer(new EssayAnswerPreparationService.PreparedAnswer(
+                UUID.randomUUID(), null, new EssayGradingService().assess(" ", "모범 답안", new String[]{"답안"})));
 
         assertThat(grade.status()).isEqualTo(GradingStatus.INCORRECT);
         assertThat(grade.reason()).isEqualTo("빈 답안");
