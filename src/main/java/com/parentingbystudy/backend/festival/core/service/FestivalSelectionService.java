@@ -1,7 +1,5 @@
 package com.parentingbystudy.backend.festival.core.service;
 
-import com.parentingbystudy.backend.festival.bracket.service.FestivalBracketService;
-import com.parentingbystudy.backend.festival.content.service.FestivalContentGenerationStarter;
 import com.parentingbystudy.backend.festival.core.dto.response.FestivalSelectionResponse;
 import com.parentingbystudy.backend.festival.core.entity.Festival;
 import com.parentingbystudy.backend.festival.core.entity.FestivalContentState;
@@ -22,8 +20,7 @@ public class FestivalSelectionService {
 
     private final FestivalDaughterReader daughterReader;
     private final FestivalRepository festivalRepository;
-    private final FestivalBracketService festivalBracketService;
-    private final FestivalContentGenerationStarter contentGenerationStarter;
+    private final FestivalStartService festivalStartService;
 
     /**
      * 10월 수확제 종목을 1개 확정하고 대진 생성(FES-API-009)과 선택 종목 문제 생성(AI-API-004)을 시작한다 (FES-API-001).
@@ -62,31 +59,13 @@ public class FestivalSelectionService {
                 : existing.selectEvent(selectedEvent, FestivalContentState.PENDING);
 
         Festival saved = festivalRepository.save(selected);
-        if (saved.getFestivalId() == null) {
-            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
-        }
-
-        // 선택 확정 직후 대진 생성(FES-API-009)과 선택 종목 1종 문제 생성(AI-API-004)을 시작한다 (D-수확제-02)
-        festivalBracketService.generateBracket(saved.getFestivalId());
-
-        FestivalContentState startedState = contentGenerationStarter.startGeneration(
-                saved.getFestivalId(),
-                gameId,
-                year,
-                selectedEvent
-        );
-        FestivalContentState finalContentState = startedState != null
-                ? startedState
-                : FestivalContentState.PENDING;
-
-        if (finalContentState != saved.getContentState()) {
-            saved = festivalRepository.save(saved.selectEvent(selectedEvent, finalContentState));
-        }
+        // 선택 확정 직후 대진과 선택 종목 1종의 문제 생성을 시작한다 (D-수확제-02)
+        Festival started = festivalStartService.start(saved);
 
         return new FestivalSelectionResponse(
                 year,
                 selectedEvent.name(),
-                saved.getContentState().toApiCode()
+                started.getContentState().toApiCode()
         );
     }
 
