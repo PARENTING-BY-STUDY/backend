@@ -131,6 +131,34 @@ public class SlotQuestion {
         this.gradingBasis = Objects.requireNonNull(updatedBasis, "updatedBasis");
     }
 
+    // 500 이후 동일 제출만 다시 접수한다. 503 전용 이어 풀기 상태는 유지한다. (ACT-API-005)
+    public void allowEssayRetryAfter500(ObjectMapper objectMapper) {
+        ObjectNode metadata = retryMetadata(objectMapper);
+        metadata.put("essayRetryAfter500", true);
+        this.gradingBasis = objectMapper.writeValueAsString(metadata);
+    }
+
+    // 문항 잠금을 보유한 접수 트랜잭션에서 재시도 표시를 한 번만 소비한다.
+    public void startEssayRetryAfter500(ObjectMapper objectMapper) {
+        ObjectNode metadata = retryMetadata(objectMapper);
+        if (!metadata.path("essayRetryAfter500").asBoolean(false)) {
+            throw new IllegalStateException("재제출 대기 중인 문항이 아닙니다.");
+        }
+        metadata.remove("essayRetryAfter500");
+        this.gradingBasis = objectMapper.writeValueAsString(metadata);
+    }
+
+    private ObjectNode retryMetadata(ObjectMapper objectMapper) {
+        requireEssayGradingInProgress();
+        if (gradingBasis == null || gradingBasis.isBlank()
+                || !(objectMapper.readTree(gradingBasis) instanceof ObjectNode metadata)
+                || !metadata.path("gradingSnapshot").isObject()
+                || metadata.has("pendingEssayGrade")) {
+            throw new IllegalStateException("재제출 가능한 채점 기록이 아닙니다.");
+        }
+        return metadata;
+    }
+
     // AI 장애 시 최초 답안과 제출 키, 출제 당시 채점 기준을 유지한다. (ACT-API-005)
     public void markEssayRetryPending() {
         requireEssayGradingInProgress();

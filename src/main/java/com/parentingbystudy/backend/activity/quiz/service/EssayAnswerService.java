@@ -51,7 +51,7 @@ public class EssayAnswerService {
 
         EssayAnswerPreparationService.PreparedAnswer prepared;
         try {
-            // 최초 제출 또는 503 이후의 정상 재시도만 접수한다. (ACT-API-005)
+            // 최초 제출 또는 채점 실패가 확인된 재시도만 접수한다. (ACT-API-005)
             prepared = preparationService.prepare(
                     memberId, gameId, attemptId, questionId, key, request);
         } catch (BusinessException exception) {
@@ -80,6 +80,9 @@ public class EssayAnswerService {
             // 422 판정 불가는 gradeAnswer()에서 UNGRADABLE로 처리한다.
             if (exception.getErrorCode() == ErrorCode.AI_SERVICE_UNAVAILABLE) {
                 preparationService.markRetryPending(
+                        memberId, gameId, attemptId, questionId, requestId, request.answer());
+            } else if (exception.getErrorCode() == ErrorCode.INTERNAL_SERVER_ERROR) {
+                preparationService.allowRetryAfterGradingFailure(
                         memberId, gameId, attemptId, questionId, requestId, request.answer());
             }
             throw exception;

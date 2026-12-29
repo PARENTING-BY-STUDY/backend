@@ -184,9 +184,8 @@ public class EssayAnswerValidationService {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
 
-        String savedRequestId = objectMapper.readTree(gradingBasis)
-                .path("submissionRequestId")
-                .asString("");
+        var metadata = objectMapper.readTree(gradingBasis);
+        String savedRequestId = metadata.path("submissionRequestId").asString("");
 
         if (savedRequestId.isBlank()) {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
@@ -202,9 +201,9 @@ public class EssayAnswerValidationService {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
 
-        // 답안은 저장됐지만 판정 상태가 없으면 채점 중이므로 추가 호출을 막는다.
-        // 503 이후 RETRY_PENDING 상태에서만 같은 키와 답안으로 재시도를 허용한다.
-        if (state == null) {
+        // 500 실패가 확인된 동일 제출만 다시 접수한다. 저장된 판정은 기존 복구 경로에서 처리한다.
+        if (state == null && (!metadata.path("essayRetryAfter500").asBoolean(false)
+                || metadata.has("pendingEssayGrade"))) {
             throw new BusinessException(ErrorCode.ANSWER_ALREADY_SUBMITTED);
         }
     }

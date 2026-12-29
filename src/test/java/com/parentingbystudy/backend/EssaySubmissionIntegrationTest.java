@@ -118,6 +118,82 @@ class EssaySubmissionIntegrationTest {
         verifyNoInteractions(ai);
     }
 
+    // 채점 실패 후 최초 키와 답안으로만 재제출하고 성공 결과는 한 번만 반영한다. (ACT-API-005)
+    @Test
+    void returns500ThenAcceptsSameHttpRequestAndReplaysSuccess() throws Exception {
+        String token = sessions.issue(MEMBER);
+        UUID key = UUID.randomUUID();
+        String body = mapper.createObjectNode().put("answer", ANSWER).toString();
+        var snapshot = mapper.readTree(basis()).path("gradingSnapshot");
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR))
+                .thenReturn(new EssayGradingResponse(Long.toString(QUESTION), true, "고유 식별을 설명함"));
+
+        mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isInternalServerError());
+
+        var saved = mapper.readTree(basis());
+        assertThat(saved.path("submissionRequestId").asString()).isEqualTo(key.toString());
+        assertThat(saved.path("gradingSnapshot")).isEqualTo(snapshot);
+        assertThat(saved.has("pendingEssayGrade")).isFalse();
+        assertThat(writtenAnswer()).isEqualTo(ANSWER);
+        assertThat(resultCount()).isZero();
+
+        // 잘못된 재제출이 최초 답안이나 정상 재시도 기회를 덮어쓰지 않아야 한다.
+        String changedBody = mapper.createObjectNode().put("answer", "바꾼 답안").toString();
+        mvc.perform(essayRequest(token, key, changedBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_KEY_REUSED"));
+        mvc.perform(essayRequest(token, UUID.randomUUID(), body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("ANSWER_ALREADY_SUBMITTED"));
+        verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+
+        var success = mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questionId").value(Long.toString(QUESTION)))
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.stressDelta").value(-15))
+                .andExpect(jsonPath("$.stats.stress").value(35))
+                .andExpect(jsonPath("$.completed").value(true))
+                .andReturn().getResponse();
+
+        var replay = mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse();
+        assertThat(mapper.readTree(replay.getContentAsByteArray()))
+                .isEqualTo(mapper.readTree(success.getContentAsByteArray()));
+        assertThat(resultCount()).isOne();
+        verify(ai, times(2)).grade(any(EssayGradingRequest.class));
+    }
+
+    // 두 번째 채점도 실패하면 최초 요청으로 다시 시도할 수 있어야 한다. (ACT-API-005)
+    @Test
+    void acceptsOriginalSubmissionAfterTwoGradingFailures() throws Exception {
+        String token = sessions.issue(MEMBER);
+        UUID key = UUID.randomUUID();
+        String body = mapper.createObjectNode().put("answer", ANSWER).toString();
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR))
+                .thenThrow(new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR))
+                .thenReturn(new EssayGradingResponse(Long.toString(QUESTION), true, "고유 식별을 설명함"));
+
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            mvc.perform(essayRequest(token, key, body))
+                    .andExpect(status().isInternalServerError());
+            assertThat(writtenAnswer()).isEqualTo(ANSWER);
+            assertThat(resultCount()).isZero();
+            verify(ai, times(attempt)).grade(any(EssayGradingRequest.class));
+        }
+
+        mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correct").value(true))
+                .andExpect(jsonPath("$.stats.stress").value(35));
+        assertThat(resultCount()).isOne();
+        verify(ai, times(3)).grade(any(EssayGradingRequest.class));
+    }
+
     @Test
     void returns503ThenAcceptsSameHttpRequestAndReplaysSuccess() throws Exception {
         String token = sessions.issue(MEMBER);
@@ -407,6 +483,67 @@ class EssaySubmissionIntegrationTest {
         }
 
         verify(ai, times(1)).grade(any(EssayGradingRequest.class));
+    }
+
+    // 500 이후 같은 제출이 겹쳐도 한 요청만 재채점을 시작한다. (ACT-API-005)
+    @Test
+    void gradesOnlyOnceWhenSameSubmissionIsRetriedConcurrentlyAfter500() throws Exception {
+        String token = sessions.issue(MEMBER);
+        UUID key = UUID.randomUUID();
+        String body = mapper.createObjectNode().put("answer", ANSWER).toString();
+        int beforeGold = goldBalance();
+        var retryStarted = new CountDownLatch(1);
+        var releaseRetry = new CountDownLatch(1);
+
+        when(ai.grade(any(EssayGradingRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR))
+                .thenAnswer(invocation -> {
+                    retryStarted.countDown();
+                    if (!releaseRetry.await(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("재채점 대기 시간이 초과됐습니다.");
+                    }
+                    return new EssayGradingResponse(Long.toString(QUESTION), true, "고유 식별을 설명함");
+                });
+
+        mvc.perform(essayRequest(token, key, body))
+                .andExpect(status().isInternalServerError());
+        assertThat(mapper.readTree(basis()).path("essayRetryAfter500").asBoolean(false)).isTrue();
+        assertThat(resultCount()).isZero();
+        assertThat(goldBalance()).isEqualTo(beforeGold);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var firstRetry = executor.submit(() -> mvc.perform(essayRequest(token, key, body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.correct").value(true))
+                    .andExpect(jsonPath("$.stats.stress").value(35))
+                    .andExpect(jsonPath("$.completed").value(true))
+                    .andReturn().getResponse());
+            try {
+                assertThat(retryStarted.await(10, TimeUnit.SECONDS)).isTrue();
+                // AI 응답 전에 다른 트랜잭션에서도 재제출 표시가 사라져야 한다.
+                assertThat(mapper.readTree(basis()).has("essayRetryAfter500")).isFalse();
+                mvc.perform(essayRequest(token, key, body))
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.businessCode").value("ANSWER_ALREADY_SUBMITTED"));
+                assertThat(resultCount()).isZero();
+                assertThat(goldBalance()).isEqualTo(beforeGold);
+                verify(ai, times(2)).grade(any(EssayGradingRequest.class));
+            } finally {
+                releaseRetry.countDown();
+            }
+
+            var success = firstRetry.get(10, TimeUnit.SECONDS);
+            var replay = mvc.perform(essayRequest(token, key, body))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse();
+            assertThat(mapper.readTree(replay.getContentAsByteArray()))
+                    .isEqualTo(mapper.readTree(success.getContentAsByteArray()));
+        }
+
+        assertThat(resultCount()).isOne();
+        assertThat(goldBalance()).isEqualTo(beforeGold + 100);
+        assertThat(mapper.readTree(basis()).has("essayRetryAfter500")).isFalse();
+        verify(ai, times(2)).grade(any(EssayGradingRequest.class));
     }
 
     // 임시 장애를 전달한 뒤 DB에 재시도 대기와 원래 제출 정보가 남는지 확인한다.

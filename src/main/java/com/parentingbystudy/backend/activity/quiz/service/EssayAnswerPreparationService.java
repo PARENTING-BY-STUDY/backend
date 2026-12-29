@@ -59,8 +59,10 @@ public class EssayAnswerPreparationService {
         // 두 요청이 동시에 들어와도 먼저 잠금을 얻은 요청만 채점을 시작할 수 있다.
         if ("RETRY_PENDING".equals(slotQuestion.getAnswerState())) {
             slotQuestion.startEssayGradingRetry();
-        } else {
+        } else if (slotQuestion.getWrittenAnswer() == null) {
             slotQuestion.recordFirstEssaySubmission(requestId, answer, objectMapper);
+        } else {
+            slotQuestion.startEssayRetryAfter500(objectMapper);
         }
 
         // 빈 답안도 최초 제출 기록을 남기고 AI 호출 없이 오답으로 처리한다.
@@ -107,6 +109,16 @@ public class EssayAnswerPreparationService {
                 memberId, gameId, attemptId, questionId, requestId, answer);
 
         target.question().markEssayRetryPending();
+    }
+
+    // 500을 반환하기 전에 원래 제출 정보와 재제출 가능 여부를 별도로 커밋한다.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void allowRetryAfterGradingFailure(
+            long memberId, long gameId, long attemptId, long questionId,
+            UUID requestId, String answer) {
+        var target = validationService.lockGradingQuestion(
+                memberId, gameId, attemptId, questionId, requestId, answer);
+        target.question().allowEssayRetryAfter500(objectMapper);
     }
 
     // AI 응답을 받은 후 최종 결과 확정 전에 판정만 별도 트랜잭션에 보존한다.
