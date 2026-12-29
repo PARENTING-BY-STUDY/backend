@@ -24,6 +24,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -41,6 +43,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.parentingbystudy.backend.document.entity.SourceProcessingStage.CONCEPT_EXTRACTION;
 import static com.parentingbystudy.backend.document.entity.SourceProcessingStage.CONTENT_GENERATION;
@@ -225,6 +228,34 @@ class AiStageRunIntegrationTest {
         assertThat(stageStatuses("CONCEPT_EXTRACTION")).containsExactly("COMPLETED");
     }
 
+    // 4-3. 실행 접수가 거절된 작업은 대기 상태로 남고 다음 회차에 실행
+    @Test
+    void rejectedAttemptStaysPendingAndRunsNextRound() {
+        long attemptId = pending(source, CONCEPT_EXTRACTION, 1, 0);
+        AtomicBoolean rejecting = new AtomicBoolean(true);
+        TaskExecutor executor = task -> {
+            if (rejecting.get()) {
+                throw new TaskRejectedException("접수 거절");
+            }
+            task.run();
+        };
+        ConceptExtractionRunService service = new ConceptExtractionRunService(
+                attemptService, conceptClient, executor, Duration.ofMinutes(15), 3);
+
+        service.runPending();
+
+        assertThat(runningIds(service)).isEmpty();
+        assertThat(stageStatuses("CONCEPT_EXTRACTION")).containsExactly("PENDING");
+        verifyNoInteractions(conceptClient);
+
+        rejecting.set(false);
+        service.runPending();
+
+        verify(conceptClient).extract(sourceId(), attemptId);
+        assertThat(stageStatuses("CONCEPT_EXTRACTION")).containsExactly("COMPLETED");
+        assertThat(runningIds(service)).isEmpty();
+    }
+
     // 5. 콘텐츠 생성: 소주제마다 학습 순서대로 요청, 완료는 AI 서버가 기록
     @Test
     void contentGenerationRequestsEverySubtopicInOrder() {
@@ -355,8 +386,12 @@ class AiStageRunIntegrationTest {
     // 개념 추출 실행 후 모두 끝날 때까지 대기
     private void runConceptExtraction() {
         conceptService.runPending();
-        Set<?> runningIds = (Set<?>) ReflectionTestUtils.getField(conceptService, "runningIds");
-        await().until(() -> runningIds.isEmpty());
+        await().until(() -> runningIds(conceptService).isEmpty());
+    }
+
+    // 실행 중인 작업 ID 조회
+    private static Set<?> runningIds(ConceptExtractionRunService service) {
+        return (Set<?>) ReflectionTestUtils.getField(service, "runningIds");
     }
 
     private Source saveSource() {
