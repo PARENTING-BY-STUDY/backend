@@ -4,6 +4,8 @@ import com.parentingbystudy.backend.auth.service.SessionService;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.relationship.dto.request.RunawayMonthAdvanceRequest;
 import com.parentingbystudy.backend.relationship.service.RunawayMonthAdvanceService;
+import com.parentingbystudy.backend.schedule.service.SubtopicWaitingService;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,7 +16,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -28,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -46,6 +51,8 @@ class RunawayMonthAdvanceIntegrationTest {
     @Autowired private SessionService sessions;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private RunawayMonthAdvanceService service;
+    @Autowired private EntityManager entityManager;
+    @MockitoSpyBean private SubtopicWaitingService subtopicWaitingService;
 
     private String token;
 
@@ -117,6 +124,37 @@ class RunawayMonthAdvanceIntegrationTest {
         send(3, 1, null).andExpect(status().isOk()).andExpect(jsonPath("$.runaway.returnAvailable").value(true));
         assertDate(3, 2);
         assertThat(count("SELECT count(*) FROM tbl_month_plan WHERE daughter_id=11 AND plan_state='SKIPPED'")).isEqualTo(2);
+    }
+
+    @Test
+    void rollsBackDecemberSkipAndYearAdvanceWhenJanuarySetupFails() throws Exception {
+        prepareRunaway(2, 11, 2, 12, 3);
+        jdbc.update("""
+                INSERT INTO tbl_month_plan(month_plan_id, daughter_id, game_year, game_month, plan_state)
+                VALUES (900, 11, 2, 12, 'IN_PROGRESS')
+                """);
+        jdbc.update("INSERT INTO tbl_festival(daughter_id,game_year,festival_state) VALUES (11,2,'RUNAWAY_ABSENT')");
+        String key = UUID.randomUUID().toString();
+        SubtopicWaitingService target = AopTestUtils.getUltimateTargetObject(subtopicWaitingService);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            entityManager.flush();
+            assertDate(3, 1);
+            assertThat(planState()).isEqualTo("SKIPPED");
+            throw new IllegalStateException("1월 초기화 실패");
+        }).doCallRealMethod().when(target).startMonth(MEMBER_ID, GAME_ID);
+
+        send(2, 12, key).andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.businessCode").value("INTERNAL_SERVER_ERROR"));
+
+        assertDate(2, 12);
+        assertThat(planState()).isEqualTo("IN_PROGRESS");
+
+        send(2, 12, key).andExpect(status().isOk())
+                .andExpect(jsonPath("$.year").value(3))
+                .andExpect(jsonPath("$.month").value(1));
+        assertDate(3, 1);
+        assertThat(planState()).isEqualTo("SKIPPED");
     }
 
     @Test
