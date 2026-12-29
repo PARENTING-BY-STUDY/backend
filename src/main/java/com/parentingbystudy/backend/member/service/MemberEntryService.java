@@ -37,7 +37,7 @@ public class MemberEntryService {
                     NextScreen.MAIN, null);
         }
 
-        NextScreen nextScreen = state.endingSeen() && !state.subscribed()
+        NextScreen nextScreen = state.firstEndingRecorded() && !state.subscribed()
                 ? NextScreen.SUBSCRIPTION : NextScreen.CREATE_DAUGHTER;
         return new MemberEntryResponse(null, state.endingSeen(), state.subscribed(), nextScreen, null);
     }
