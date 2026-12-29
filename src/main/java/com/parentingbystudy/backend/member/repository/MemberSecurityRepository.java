@@ -1,6 +1,7 @@
 package com.parentingbystudy.backend.member.repository;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -19,16 +20,17 @@ public class MemberSecurityRepository {
 
     public Optional<MemberAccount> findMember(long memberId) {
         List<?> rows = entityManager.createNativeQuery("""
-                SELECT member_id, email FROM tbl_member WHERE member_id = :memberId
-                """)
+                SELECT member_id, email, last_login_at FROM tbl_member WHERE member_id = :memberId
+                """, Tuple.class)
                 .setParameter("memberId", memberId)
                 .getResultList();
         if (rows.isEmpty()) {
             return Optional.empty();
         }
 
-        Object[] row = (Object[]) rows.getFirst();
-        return Optional.of(new MemberAccount(((Number) row[0]).longValue(), (String) row[1]));
+        Tuple row = (Tuple) rows.getFirst();
+        return Optional.of(new MemberAccount(row.get("member_id", Long.class),
+                row.get("email", String.class), row.get("last_login_at", Instant.class)));
     }
 
     public void updateLastLogin(long memberId, Instant now) {
@@ -57,6 +59,6 @@ public class MemberSecurityRepository {
                 .getSingleResult());
     }
 
-    public record MemberAccount(long memberId, String email) {
+    public record MemberAccount(long memberId, String email, Instant lastLoginAt) {
     }
 }

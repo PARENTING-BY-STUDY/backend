@@ -21,6 +21,9 @@ public interface DaughterRepository extends JpaRepository<Daughter, Long> {
 
     boolean existsByMemberIdAndLifecycleStateIn(long memberId, Collection<DaughterLifecycleState> lifecycleStates);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Daughter> findByMemberIdAndLifecycleStateIn(long memberId, Collection<DaughterLifecycleState> lifecycleStates);
+
     // 휴식 보상과 디버그 수치 변경이 동시에 발생해도 스탯 갱신이 누락되지 않도록 딸 데이터에 잠금을 건다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT d FROM Daughter d WHERE d.daughterId = :daughterId")

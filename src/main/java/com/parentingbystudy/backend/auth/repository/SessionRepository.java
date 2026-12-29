@@ -20,6 +20,8 @@ public interface SessionRepository extends JpaRepository<Session, Long> {
 
     Optional<Session> findByMemberIdAndJti(long memberId, UUID jti);
 
+    Optional<Session> findFirstByMemberIdOrderByIssuedAtDescSessionIdDesc(long memberId);
+
     @Modifying
     @Query("""
             UPDATE Session s SET s.revokedAt = :now, s.revokedReason = :reason

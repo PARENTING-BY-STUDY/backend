@@ -23,13 +23,15 @@ import tools.jackson.databind.JsonNode;
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.MonthDay;
-import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class DaughterService {
 
     private static final String CREATE_OPERATION = "POST /v1/games";
+    private static final Set<DaughterLifecycleState> ACTIVE_STATES =
+            Set.of(DaughterLifecycleState.RAISING, DaughterLifecycleState.RUNAWAY);
 
     private final DaughterRepository repository;
     private final IdempotencyService idempotencyService;
@@ -142,6 +144,13 @@ public class DaughterService {
         );
     }
 
+    // 진행 중인 딸을 잠근 뒤 호감도만 조정한다. (REL-API-003)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reduceActiveDaughterAffection(long memberId, int penalty) {
+        repository.findByMemberIdAndLifecycleStateIn(memberId, ACTIVE_STATES)
+                .ifPresent(daughter -> daughter.changeStats(-penalty, 0));
+    }
+
     /**
      * 전달된 호감도와 스트레스를 최종 수치로 설정한다.
      * 공통 메서드 호출 시 변경 대상에서 제외된 항목은 null로 전달하여 기존 수치를 유지한다.
@@ -228,8 +237,7 @@ public class DaughterService {
         boolean hasEnding = repository.lockMemberAndCheckEnding(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_TOKEN_INVALID));
 
-        if (repository.existsByMemberIdAndLifecycleStateIn(memberId,
-                EnumSet.of(DaughterLifecycleState.RAISING, DaughterLifecycleState.RUNAWAY))) {
+        if (repository.existsByMemberIdAndLifecycleStateIn(memberId, ACTIVE_STATES)) {
             throw new BusinessException(ErrorCode.GAME_ALREADY_EXISTS);
         }
 

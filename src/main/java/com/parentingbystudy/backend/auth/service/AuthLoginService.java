@@ -59,7 +59,7 @@ public class AuthLoginService {
         }
 
         auth.resetLoginFailures();
-        SessionService.IssuedSession session = sessionService.issueWithExpiry(auth.getMemberId());
+        SessionService.IssuedSession session = sessionService.issueForLogin(auth.getMemberId());
         return new LoginResponse(session.accessToken(), session.expiresAt());
     }
 
