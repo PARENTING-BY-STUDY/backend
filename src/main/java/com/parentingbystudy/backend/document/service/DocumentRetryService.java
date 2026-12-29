@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.document.service;
 
+import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.RecoveryAction;
 import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
 import com.parentingbystudy.backend.document.dto.response.DocumentRetryResponse;
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
@@ -68,6 +69,10 @@ public class DocumentRetryService {
                 .orElseThrow(() -> new IllegalStateException("자료 처리 이력 없음: documentId=" + documentId));
         // 최종 실패한 자료만 재시도 허용
         if (DocumentStatusRule.decide(latest) != Status.FAILED) {
+            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FAILED);
+        }
+        // 파일 교체가 필요한 자료는 재시도 불가
+        if (DocumentRecoveryRule.decide(latest) == RecoveryAction.REPLACE_FILE) {
             throw new BusinessException(ErrorCode.DOCUMENT_NOT_FAILED);
         }
 
