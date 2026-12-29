@@ -1,5 +1,9 @@
 package com.parentingbystudy.backend.document.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.parentingbystudy.backend.document.entity.FileFormat;
 import com.parentingbystudy.backend.document.entity.Source;
 import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
@@ -10,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -204,18 +209,50 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
     }
 
+    // 소주제가 하나도 없으면 콘텐츠를 다시 만들어도 결과가 같으므로 재시도 없이 바로 끝난다.
     @Test
-    void missingTopicsExhaustRetriesWithoutPublishing() {
+    void missingTopicsFailImmediatelyWithoutRetry() {
         long id = startGeneration();
-        for (int i = 1; i <= 4; i++) {
-            assertEquals(Optional.of(i == 4 ? FAILED : PENDING), service.applyResult(id));
-            assertEquals(FAILED, attempts.findById(id).orElseThrow().getStatusCode());
-            if (i < 4) {
-                id = latest().getSourceAttemptId();
-                finish(id, "COMPLETED");
-            }
+        int before = countAttempts();
+        assertEquals(Optional.of(FAILED), service.applyResult(id));
+        // 새 시도가 등록되지 않았고, 실패 코드와 사유는 DB에 남아 있다.
+        assertEquals(before, countAttempts());
+        assertEquals("AI_INPUT_UNPROCESSABLE", latest().getFailureCode());
+        assertEquals(DocumentAiFallbackService.NO_SUBTOPIC_REASON, latest().getFailureReason());
+    }
+
+    // AI가 "원문 근거 0건"으로 끝낸 422는 다시 해도 같으므로 재시도하지 않는다.
+    // 같은 422라도 AI 결과가 부족했던 경우는 recoverableFailureRetriesUpToThreeTimes에서 재시도를 확인한다.
+    @Test
+    void missingEvidenceFailsImmediatelyWithoutRetry() {
+        long id = startStage("CONTENT_GENERATION");
+        int before = countAttempts();
+        fail(id, "AI_INPUT_UNPROCESSABLE");
+        // 상수 대신 문구를 그대로 적는다. 한쪽 문구만 바뀌면 이 테스트가 실패해 알 수 있다.
+        jdbc.update("UPDATE tbl_source_processing_attempt SET failure_reason = ? WHERE source_attempt_id = ?",
+                "문항을 만들 원문 근거가 없습니다.", id);
+        assertEquals(Optional.of(FAILED), service.applyResult(id));
+        assertEquals(before, countAttempts());
+    }
+
+    // 모르는 실패 코드만 경고 로그를 남기고, 아는 코드와 빈 코드는 남기지 않는지 확인한다.
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN_CODE,true", "AI_SERVICE_UNAVAILABLE,false", "DATABASE_UNAVAILABLE,false",
+            "INVALID_INPUT,false", "AI_INPUT_UNPROCESSABLE,false", ",false"})
+    void warnsOnlyForUnknownFailureCode(String code, boolean warned) {
+        // 서비스가 쓰는 로거에 기록용 목록을 잠시 붙여, 실제로 남긴 로그를 꺼내 본다.
+        var logger = (Logger) LoggerFactory.getLogger(DocumentAiFallbackService.class);
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            fail(indexingId, code);
+            service.applyResult(indexingId);
+        } finally {
+            logger.detachAppender(logs); // 다른 테스트에 영향을 주지 않도록 떼어 낸다.
         }
-        assertEquals(FAILED, latest().getStatusCode());
+        assertEquals(warned, logs.list.stream().anyMatch(event -> event.getLevel() == Level.WARN
+                && event.getFormattedMessage().contains("failureCode=" + code)));
     }
 
     @ParameterizedTest
