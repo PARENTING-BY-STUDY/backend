@@ -3,6 +3,7 @@ package com.parentingbystudy.backend.document.repository;
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.entity.Source;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.Optional;
 
@@ -11,6 +12,31 @@ public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, 
     // 회원이 같은 공통 원본으로 등록한 과목을 조회한다. 삭제한 과목도 포함한다.
     Optional<MemberMaterial> findByMemberIdAndSource(Long memberId, Source source);
 
-    // 회원이 보관 중인 과목 수를 센다. 삭제한 과목은 제외한다.
-    long countByMemberIdAndRemovedAtIsNull(Long memberId);
+    // 보관 한도에 포함되는 과목 수 조회 (삭제, 학습 완료, 처리 실패 제외)
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM tbl_member_material m
+            WHERE m.member_id = :memberId
+              AND m.removed_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM tbl_subject_progress p
+                  WHERE p.material_id = m.material_id
+                    AND p.completed_at IS NOT NULL
+              )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM (
+                      SELECT a.status_code, a.applied_at
+                      FROM tbl_source_processing_attempt a
+                      WHERE a.source_id = m.source_id
+                        AND (erd_metadata(a.validation_result)->>'purpose') IS DISTINCT FROM 'EXTRA_QUESTION'
+                      ORDER BY a.source_attempt_id DESC
+                      LIMIT 1
+                  ) latest
+                  WHERE latest.status_code = 'FAILED'
+                    AND latest.applied_at IS NOT NULL
+              )
+            """, nativeQuery = true)
+    long countForLimit(long memberId);
 }

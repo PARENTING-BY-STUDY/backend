@@ -135,7 +135,7 @@ public class DocumentUploadService {
         }
 
         // 3. 구독별 과목 수 한도
-        long materialCount = memberMaterialRepository.countByMemberIdAndRemovedAtIsNull(memberId);
+        long materialCount = memberMaterialRepository.countForLimit(memberId);
         if (materialCount >= (paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT)) {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
         }

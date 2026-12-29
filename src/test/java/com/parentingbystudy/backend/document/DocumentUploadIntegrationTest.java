@@ -130,6 +130,40 @@ class DocumentUploadIntegrationTest {
         expectError(upload(member, pdf(1)), 403, "DOCUMENT_LIMIT_EXCEEDED");
     }
 
+    // 학습을 완료한 과목은 한도에서 제외한다.
+    @Test
+    void excludesCompletedDocumentFromLimit() throws Exception {
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        jdbc.update("UPDATE tbl_subject_progress SET completed_at = now() WHERE material_id = ?", documentId(member));
+
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        expectError(upload(member, pdf(1)), 403, "DOCUMENT_LIMIT_EXCEEDED");
+    }
+
+    // 처리에 실패한 과목은 한도에서 제외한다.
+    @Test
+    void excludesFailedDocumentFromLimit() throws Exception {
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        finishIndexing(sourceId(member), "FAILED");
+
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        expectError(upload(member, pdf(1)), 403, "DOCUMENT_LIMIT_EXCEEDED");
+    }
+
+    // 재시도 대기 중인 과목은 한도에 포함한다.
+    @Test
+    void includesRetryingDocumentInLimit() throws Exception {
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+        long source = sourceId(member);
+        finishIndexing(source, "FAILED");
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt (source_id, stage_code, attempt_no, status_code)
+                VALUES (?, 'INDEXING', 2, 'PENDING')
+                """, source);
+
+        expectError(upload(member, pdf(1)), 403, "DOCUMENT_LIMIT_EXCEEDED");
+    }
+
     // 다른 회원이 올린 파일 업로드 시 원본을 재사용하고 색인은 다시 예약하지 않는다.
     @Test
     void reusesSourceOfOtherMember() throws Exception {
