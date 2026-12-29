@@ -323,6 +323,27 @@ class DocumentAiFallbackIntegrationTest {
         assertEquals(3, cards(first).size());
     }
 
+    // 검증에 실패하면 그때까지 만든 카드 2장은 저장된 채 재시도로 넘어간다.
+    // 재시도에서 문답이 늘어나면, 이미 카드가 있는 소주제라도 빠진 카드만 추가해야 한다.
+    @Test
+    void retryAddsOnlyMissingFlashcards() {
+        var topic = addTopic(1);
+        addQa(topic, 2, "질문1 → 답1");
+        addQa(topic, 3, "질문2 → 답2");
+        long id = startGeneration();
+        // 카드 2장으로는 한 칸(3장)을 채울 수 없어 검증에 실패하고 재시도를 기다린다.
+        assertEquals(Optional.of(PENDING), service.applyResult(id));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2"), cards(topic));
+
+        addQa(topic, 4, "질문3 → 답3");
+        long retry = latest().getSourceAttemptId();
+        finish(retry, "COMPLETED");
+
+        // 새 문답만 카드로 추가되어 3장이 되고, 앞의 두 장은 다시 만들지 않는다.
+        assertEquals(Optional.of(COMPLETED), service.applyResult(retry));
+        assertEquals(java.util.List.of("질문1|답1", "질문2|답2", "질문3|답3"), cards(topic));
+    }
+
     // AI 서버가 실패로 기록한 시도에서는 카드를 만들지 않는다.
     @Test
     void failedGenerationDoesNotCreateFlashcards() {
