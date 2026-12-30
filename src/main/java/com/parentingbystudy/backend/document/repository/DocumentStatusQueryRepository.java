@@ -16,11 +16,10 @@ public class DocumentStatusQueryRepository {
 
     private final EntityManager entityManager;
 
-    // 추가 문제 생성을 뺀 가장 최근 시도 1건 + 대기·처리 중 시도 유무 확인
+    // 추가 문제 생성을 뺀 가장 최근 시도 1건 + 대기·처리 중 시도 유무, 같은 실패 횟수 확인
     public Optional<LatestAttempt> findLatestInitialAttempt(long materialId) {
         List<?> rows = entityManager.createNativeQuery("""
-                        
-                                SELECT a.stage_code, a.status_code, a.attempt_no,
+                        SELECT a.stage_code, a.status_code, a.attempt_no,
                                a.applied_at IS NOT NULL AS applied, a.failure_code,
                                EXISTS (
                                    SELECT 1 FROM tbl_source_processing_attempt open_attempt
@@ -28,7 +27,16 @@ public class DocumentStatusQueryRepository {
                                      AND open_attempt.status_code IN ('PENDING', 'PROCESSING')
                                      AND (erd_metadata(open_attempt.validation_result)->>'purpose')
                                          IS DISTINCT FROM 'EXTRA_QUESTION'
-                               ) AS has_open_attempt
+                               ) AS has_open_attempt,
+                               (
+                                   SELECT count(*) FROM tbl_source_processing_attempt failed_attempt
+                                   WHERE failed_attempt.source_id = a.source_id
+                                     AND failed_attempt.stage_code = a.stage_code
+                                     AND failed_attempt.status_code = 'FAILED'
+                                     AND failed_attempt.failure_code = a.failure_code
+                                     AND (erd_metadata(failed_attempt.validation_result)->>'purpose')
+                                         IS DISTINCT FROM 'EXTRA_QUESTION'
+                               ) AS same_failure_count
                         FROM tbl_member_material m
                         JOIN tbl_source_processing_attempt a ON a.source_id = m.source_id
                         WHERE m.material_id = :materialId
@@ -49,7 +57,8 @@ public class DocumentStatusQueryRepository {
                 ((Number) row[2]).intValue(),
                 (boolean) row[3],
                 (String) row[4],
-                (boolean) row[5]
+                (boolean) row[5],
+                ((Number) row[6]).longValue()
         ));
     }
 
@@ -83,7 +92,9 @@ public class DocumentStatusQueryRepository {
             boolean applied,
             String failureCode,
             // 대기·처리 중 시도가 남았는지
-            boolean hasOpenAttempt
+            boolean hasOpenAttempt,
+            // 같은 단계에서 같은 실패 코드로 실패한 횟수
+            long sameFailureCount
     ) {
     }
 

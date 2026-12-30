@@ -17,7 +17,9 @@ public record DocumentProcessingStatusResponse(
         // FAILED일 때 자료 처리가 멈춘 단계 코드
         SourceProcessingStage failedStep,
         // FAILED일 때 저장된 실패 코드. 저장된 코드가 없으면 null이다.
-        String failureCode
+        String failureCode,
+        // FAILED일 때 안내할 조치 (다시 시도 또는 파일 교체)
+        RecoveryAction recoveryAction
 ) {
     public DocumentProcessingStatusResponse {
         // 커리큘럼은 READY 응답에, 실패 정보는 FAILED 응답에만 담는다. (DOC-API-017)
@@ -27,7 +29,22 @@ public record DocumentProcessingStatusResponse(
         if (status != Status.FAILED) {
             failedStep = null;
             failureCode = null;
+            recoveryAction = null;
         }
+    }
+
+    // QUEUED·PROCESSING·READY 응답 생성 (안내할 조치 없음)
+    public DocumentProcessingStatusResponse(
+            String documentId, Status status, Curriculum curriculum,
+            SourceProcessingStage failedStep, String failureCode) {
+        this(documentId, status, curriculum, failedStep, failureCode, null);
+    }
+
+    public enum RecoveryAction {
+        // 저장된 원본으로 실패한 단계부터 다시 시도
+        RETRY,
+        // 다른 파일을 새로 업로드
+        REPLACE_FILE
     }
 
     public enum Status {
