@@ -44,7 +44,7 @@ public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, 
                   WHERE latest.status_code = 'FAILED'
                     AND latest.applied_at IS NOT NULL
               )
-                        """, nativeQuery = true)
+            """, nativeQuery = true)
     long countForLimit(long memberId);
 
     // 재구독 시 과목 잠금 해제
