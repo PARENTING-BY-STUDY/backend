@@ -39,6 +39,8 @@ dependencies {
 
     // 파일 처리
     implementation 'org.apache.pdfbox:pdfbox:3.0.8'                           // PDF 쪽수·암호·텍스트 유무 확인
+    implementation platform('software.amazon.awssdk:bom:2.59.7')              // AWS SDK 버전 관리
+    implementation 'software.amazon.awssdk:s3'                                // 원본 파일을 S3에 보관
 
     // 개발 편의
     compileOnly 'org.projectlombok:lombok'                                    // getter·생성자 자동 생성

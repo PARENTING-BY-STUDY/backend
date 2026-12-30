@@ -1,6 +1,7 @@
 package com.parentingbystudy.backend.document.service;
 
 import com.parentingbystudy.backend.document.service.IndexingAttemptService.IndexingTarget;
+import com.parentingbystudy.backend.document.storage.SourceFileStorage;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import com.parentingbystudy.backend.integration.ai.client.DocumentIndexingClient;
@@ -21,6 +22,8 @@ public class IndexingRunService {
     private static final String TIMED_OUT = "색인 처리 시간이 초과되었습니다.";
     private final IndexingAttemptService attemptService;
     private final DocumentIndexingClient indexingClient;
+    private final SourceFileStorage sourceFileStorage;
+
 
     // 1. 멈춘 작업 정리 후 대기 작업 전체 실행 (먼저 등록된 순)
     public void runPending() {
@@ -47,6 +50,8 @@ public class IndexingRunService {
 
         IndexingTarget target = started.get();
         try {
+            // 서버 교체로 사라진 파일 복원
+            sourceFileStorage.restoreIfMissing(target.storageKey());
             indexingClient.requestIndexing(target.sourceId(), attemptId, target.storageKey());
         } catch (BusinessException exception) {
             // 5. 재시도 여부를 판단할 수 있도록 오류 코드를 함께 기록한다.
