@@ -7,7 +7,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 
 public interface MemberRepository extends JpaRepository<Member, Long> {
 
@@ -32,4 +34,7 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     boolean existsByNormalizedEmail(@Param("email") String email);
 
     boolean existsByNickname(String nickname);
+
+    @Query("SELECT member.nickname FROM Member member WHERE member.nickname IN :nicknames")
+    Set<String> findTakenNicknames(@Param("nicknames") Collection<String> nicknames);
 }
