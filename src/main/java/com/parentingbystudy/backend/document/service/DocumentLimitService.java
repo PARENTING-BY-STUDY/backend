@@ -39,4 +39,10 @@ public class DocumentLimitService {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
         }
     }
+
+    // 재구독 시 과목 잠금 해제 (SUB-API-003)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void unlockMaterials(long memberId) {
+        memberMaterialRepository.unlockAll(memberId);
+    }
 }
