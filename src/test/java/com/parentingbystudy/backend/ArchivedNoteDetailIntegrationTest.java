@@ -69,6 +69,8 @@ class ArchivedNoteDetailIntegrationTest {
                 .andExpect(jsonPath("$.chapters.length()").value(2))
                 .andExpect(jsonPath("$.chapters[0].chapterId").value("131"))
                 .andExpect(jsonPath("$.chapters[0].no").value(1))
+                // 장마다 자기 제목이 나온다.
+                .andExpect(jsonPath("$.chapters[0].title").value("세포"))
                 .andExpect(jsonPath("$.chapters[0].blocks.length()").value(2))
                 .andExpect(jsonPath("$.chapters[0].blocks[0].type").value("QA"))
                 .andExpect(jsonPath("$.chapters[0].blocks[0].content").value("세포란?"))
@@ -78,7 +80,8 @@ class ArchivedNoteDetailIntegrationTest {
                 .andExpect(jsonPath("$.chapters[0].blocks[0].sources[0].locator").value("p.3"))
                 .andExpect(jsonPath("$.chapters[0].blocks[0].sources[1].locator").value("p.5"))
                 .andExpect(jsonPath("$.chapters[0].blocks[1].type").value("SUMMARY"))
-                .andExpect(jsonPath("$.chapters[1].chapterId").value("132"));
+                .andExpect(jsonPath("$.chapters[1].chapterId").value("132"))
+                .andExpect(jsonPath("$.chapters[1].title").value("광합성"));
     }
 
     @Test
