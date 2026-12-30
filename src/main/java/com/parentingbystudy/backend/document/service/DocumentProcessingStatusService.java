@@ -44,7 +44,8 @@ public class DocumentProcessingStatusService {
             case READY -> new DocumentProcessingStatusResponse(
                     responseId, status, loadCurriculum(documentId), null, null);
             case FAILED -> new DocumentProcessingStatusResponse(
-                    responseId, status, null, attempt.stage(), attempt.failureCode());
+                    responseId, status, null, attempt.stage(), attempt.failureCode(),
+                    DocumentRecoveryRule.decide(attempt));
             case QUEUED, PROCESSING -> new DocumentProcessingStatusResponse(
                     responseId, status, null, null, null);
         };

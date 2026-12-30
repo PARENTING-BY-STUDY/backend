@@ -53,7 +53,7 @@ public class DocumentListService {
                 .toList();
 
         // 3. limit: 잠긴 과목 포함 보유 수 / 유료 10·무료 1 (업로드와 같은 기준)
-        long count = memberMaterialRepository.countByMemberIdAndRemovedAtIsNull(memberId);
+        long count = memberMaterialRepository.countForLimit(memberId);
         boolean paid = resourceAccessRepository.subscriptionActive(memberId, clock.instant());
         int max = paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT;
 

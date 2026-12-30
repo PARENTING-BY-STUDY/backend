@@ -6,12 +6,8 @@ import com.parentingbystudy.backend.document.entity.FileFormat;
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.entity.Source;
 import com.parentingbystudy.backend.document.entity.SourceProcessingAttempt;
-import com.parentingbystudy.backend.document.repository.DocumentAiFallbackRepository;
-import com.parentingbystudy.backend.document.repository.DocumentStatusQueryRepository;
+import com.parentingbystudy.backend.document.repository.*;
 import com.parentingbystudy.backend.document.repository.DocumentStatusQueryRepository.LatestAttempt;
-import com.parentingbystudy.backend.document.repository.MemberMaterialRepository;
-import com.parentingbystudy.backend.document.repository.SourceProcessingAttemptRepository;
-import com.parentingbystudy.backend.document.repository.SourceRepository;
 import com.parentingbystudy.backend.document.storage.SourceFileStorage;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -19,7 +15,6 @@ import com.parentingbystudy.backend.global.idempotency.IdempotencyResult;
 import com.parentingbystudy.backend.global.idempotency.IdempotencyService;
 import com.parentingbystudy.backend.global.security.ResourceAccessRepository;
 import com.parentingbystudy.backend.learning.progress.service.SubjectProgressService;
-import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -46,12 +41,12 @@ public class DocumentUploadService {
 
     private final DocumentStatusQueryRepository statusQueryRepository;
     private final DocumentAiFallbackRepository fallbackRepository;
+    private final DocumentLimitService documentLimitService;
     private final IdempotencyService idempotencyService;
 
     private final PdfInspector pdfInspector;
     private final ContentHasher contentHasher;
     private final SourceFileStorage sourceFileStorage;
-    private final EntityManager entityManager;
     private final Clock clock;
 
     private final long freeMaxBytes;
@@ -63,6 +58,7 @@ public class DocumentUploadService {
 
             DocumentStatusQueryRepository statusQueryRepository,
             DocumentAiFallbackRepository fallbackRepository,
+            DocumentLimitService documentLimitService,
             IdempotencyService idempotencyService,
             SourceRepository sourceRepository,
             MemberMaterialRepository memberMaterialRepository,
@@ -73,7 +69,6 @@ public class DocumentUploadService {
             PdfInspector pdfInspector,
             ContentHasher contentHasher,
             SourceFileStorage sourceFileStorage,
-            EntityManager entityManager,
             Clock clock,
 
             @Value("${app.document.max-file-size-free}") String freeMaxSize,
@@ -87,12 +82,12 @@ public class DocumentUploadService {
         this.resourceAccessRepository = resourceAccessRepository;
         this.statusQueryRepository = statusQueryRepository;
         this.fallbackRepository = fallbackRepository;
+        this.documentLimitService = documentLimitService;
         this.idempotencyService = idempotencyService;
         this.subjectProgressService = subjectProgressService;
         this.pdfInspector = pdfInspector;
         this.contentHasher = contentHasher;
         this.sourceFileStorage = sourceFileStorage;
-        this.entityManager = entityManager;
         this.clock = clock;
         this.freeMaxBytes = DataSize.parse(freeMaxSize).toBytes();
         this.paidMaxBytes = DataSize.parse(paidMaxSize).toBytes();
@@ -125,8 +120,8 @@ public class DocumentUploadService {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
 
-        // 2. 중복 업로드. 과목 수 한도보다 먼저 안내한다.
-        lockMemberUpload(memberId);
+        // 2. 본인 중복 업로드 확인 (한도 검사보다 먼저)
+        documentLimitService.lockMember(memberId);
         Source existing = sourceRepository.findByContentHash(contentHash).orElse(null);
         // TODO: 과목 삭제 기능 추가 시 삭제한 과목은 복원한다. (DOC-API-002)
         if (existing != null
@@ -135,10 +130,7 @@ public class DocumentUploadService {
         }
 
         // 3. 구독별 과목 수 한도
-        long materialCount = memberMaterialRepository.countByMemberIdAndRemovedAtIsNull(memberId);
-        if (materialCount >= (paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT)) {
-            throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
-        }
+        documentLimitService.requireAvailable(memberId);
 
         // 4. 원본 등록. 이미 등록된 파일은 재사용하고, 쪽수 한도는 똑같이 적용한다.
         int maxPages = paid ? paidMaxPages : freeMaxPages;
@@ -222,14 +214,5 @@ public class DocumentUploadService {
             throw new BusinessException(ErrorCode.FILE_TYPE_UNSUPPORTED);
         }
         return fileName;
-    }
-
-    private void lockMemberUpload(long memberId) {
-        // 같은 회원의 업로드를 한 건씩 처리해 과목 수 한도를 지킨다.
-        entityManager.createNativeQuery("""
-                        SELECT CAST(pg_advisory_xact_lock(hashtextextended(:lockKey, 0)) AS text)
-                        """)
-                .setParameter("lockKey", "document-upload:" + memberId)
-                .getSingleResult();
     }
 }

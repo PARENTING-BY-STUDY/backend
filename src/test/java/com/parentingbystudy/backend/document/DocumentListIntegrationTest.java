@@ -174,6 +174,42 @@ class DocumentListIntegrationTest {
                 .andExpect(jsonPath("$.limit.count").value(2));
     }
 
+    // 5-1. 학습 완료·처리 실패 과목: 목록에는 있고 보유 수에서는 제외
+    @Test
+    void completedAndFailedAreListedButNotCounted() throws Exception {
+        addReadyDocument("학습 중");
+        long completed = addReadyDocument("학습 완료");
+        jdbc.update("INSERT INTO tbl_subject_progress (material_id, completed_at) VALUES (?, now())", completed);
+        long failedSource = addSource();
+        addDocument(failedSource, "처리 실패");
+        appliedAttempt(failedSource, "TEXT_EXTRACTION");
+        failedAttempt(failedSource, "INDEXING", null);
+
+        mvc.perform(request(sessions.issue(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documents", hasSize(3)))
+                .andExpect(jsonPath("$.documents[2].status").value("FAILED"))
+                .andExpect(jsonPath("$.limit.count").value(1));
+    }
+
+    // 5-2. 추가 문제 생성만 실패한 과목은 보유 수에 포함
+    @Test
+    void extraQuestionFailureIsStillCounted() throws Exception {
+        long source = addSource();
+        addDocument(source, "학습 중");
+        readyAttempts(source);
+        long subtopic = addSubtopics(source, 1).getFirst();
+        jdbc.update("INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key) VALUES (?, '광합성')", subtopic);
+        failedAttempt(source, "CONTENT_GENERATION", """
+                {"purpose":"EXTRA_QUESTION","requestId":"%s","subjectiveKind":"DEFINITION",
+                 "subtopicId":"%d","conceptKey":"광합성"}""".formatted(UUID.randomUUID(), subtopic));
+
+        mvc.perform(request(sessions.issue(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documents[0].status").value("READY"))
+                .andExpect(jsonPath("$.limit.count").value(1));
+    }
+
     // 6. 등록순, 같은 시각이면 과목 번호순
     @Test
     void sortedByRegisteredAtThenDocumentId() throws Exception {
@@ -342,6 +378,15 @@ class DocumentListIntegrationTest {
                     (source_id, stage_code, attempt_no, status_code, finished_at, applied_at)
                 VALUES (?, ?, 1, 'COMPLETED', now(), now())
                 """, source, stage);
+    }
+
+    private void failedAttempt(long source, String stage, String validationResult) {
+        jdbc.update("""
+                INSERT INTO tbl_source_processing_attempt
+                    (source_id, stage_code, attempt_no, status_code, validation_result, failure_code,
+                     failure_reason, finished_at, applied_at)
+                VALUES (?, ?, 2, 'FAILED', ?, 'AI_SERVICE_UNAVAILABLE', '테스트 실패', now(), now())
+                """, source, stage, validationResult);
     }
 
     private List<Long> addSubtopics(long source, int count) {

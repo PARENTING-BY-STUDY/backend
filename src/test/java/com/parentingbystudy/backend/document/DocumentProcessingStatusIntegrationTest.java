@@ -134,7 +134,8 @@ class DocumentProcessingStatusIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PROCESSING"))
                 .andExpect(nullField("$.curriculum"))
                 .andExpect(nullField("$.failedStep"))
-                .andExpect(nullField("$.failureCode"));
+                .andExpect(nullField("$.failureCode"))
+                .andExpect(nullField("$.recoveryAction"));
     }
 
     // 5. 시도 0건: 500, 내부 메시지 숨김
@@ -191,6 +192,40 @@ class DocumentProcessingStatusIntegrationTest {
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("documentId"));
     }
 
+    // 11. 파일을 읽을 수 없는 자료: 다른 파일 선택
+    @Test
+    void unreadableFileRequiresReplacement() throws Exception {
+        appliedAttempt("INDEXING", "FAILED", "AI_INPUT_UNPROCESSABLE");
+
+        expectRecoveryAction("REPLACE_FILE");
+    }
+
+    // 12. 개념을 찾지 못한 자료: 처음에는 다시 시도, 두 번째부터 다른 파일 선택
+    @Test
+    void repeatedConceptFailureRequiresReplacement() throws Exception {
+        appliedAttempt("CONCEPT_EXTRACTION", 1, "FAILED", "AI_INPUT_UNPROCESSABLE");
+        expectRecoveryAction("RETRY");
+
+        appliedAttempt("CONCEPT_EXTRACTION", 2, "FAILED", "AI_INPUT_UNPROCESSABLE");
+        expectRecoveryAction("REPLACE_FILE");
+    }
+
+    // 13. 다른 원인의 실패는 횟수에서 제외
+    @Test
+    void otherFailuresAreNotCounted() throws Exception {
+        appliedAttempt("CONCEPT_EXTRACTION", 1, "FAILED", "AI_SERVICE_UNAVAILABLE");
+        appliedAttempt("CONCEPT_EXTRACTION", 2, "FAILED", "AI_INPUT_UNPROCESSABLE");
+
+        expectRecoveryAction("RETRY");
+    }
+
+    private void expectRecoveryAction(String action) throws Exception {
+        mvc.perform(request(document, sessions.issue(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.recoveryAction").value(action));
+    }
+
     private MockHttpServletRequestBuilder request(Object documentId, String token) {
         return get("/v1/documents/{documentId}", documentId)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
@@ -213,11 +248,15 @@ class DocumentProcessingStatusIntegrationTest {
 
     // 결과 반영까지 끝난 시도
     private void appliedAttempt(String stage, String status, String failureCode) {
+        appliedAttempt(stage, 1, status, failureCode);
+    }
+
+    private void appliedAttempt(String stage, int attemptNo, String status, String failureCode) {
         jdbc.update("""
                 INSERT INTO tbl_source_processing_attempt
                     (source_id, stage_code, attempt_no, status_code, failure_code, finished_at, applied_at)
-                VALUES (?, ?, 1, ?, ?, now(), now())
-                """, source, stage, status, failureCode);
+                VALUES (?, ?, ?, ?, ?, now(), now())
+                """, source, stage, attemptNo, status, failureCode);
     }
 
     // 결과만 받고 반영 전인 시도

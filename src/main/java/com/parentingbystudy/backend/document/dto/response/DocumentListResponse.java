@@ -44,7 +44,7 @@ public record DocumentListResponse(
     }
 
     public record Limit(
-            // 삭제하지 않은 과목 수 (잠긴 과목 포함)
+            // 한도에 포함되는 과목 수 (학습 완료, 처리 실패 제외)
             long count,
             // 회원 유형별 최대 보유 과목 수 (DocumentConstants)
             int max

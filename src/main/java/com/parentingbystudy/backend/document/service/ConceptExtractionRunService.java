@@ -7,7 +7,12 @@ import com.parentingbystudy.backend.integration.ai.client.ConceptExtractionClien
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.time.Duration;
 import java.util.Optional;
 
@@ -22,29 +27,70 @@ public class ConceptExtractionRunService {
     private static final String REQUEST_FAILED = "개념 추출에 실패했습니다.";
     private static final String TIMED_OUT = "개념 추출 시간이 초과되었습니다.";
 
-    // 작업 상태 기록, AI 서버 요청
+    // 작업 상태 기록, AI 서버 요청, 작업별 스레드 실행
     private final AiStageAttemptService attemptService;
     private final ConceptExtractionClient client;
+    private final TaskExecutor executor;
 
-    // 시간 초과 기준
+    // 시간 초과 기준, 최대 동시 분석 수
     private final Duration stalledTimeout;
+    private final int maxConcurrent;
+
+    // 실행 중인 작업 ID
+    private final Set<Long> runningIds = ConcurrentHashMap.newKeySet();
 
     public ConceptExtractionRunService(AiStageAttemptService attemptService, ConceptExtractionClient client,
-                                       @Value("${app.concept-extraction.stalled-timeout}") Duration stalledTimeout) {
+                                       @Qualifier("applicationTaskExecutor") TaskExecutor executor,
+                                       @Value("${app.concept-extraction.stalled-timeout}") Duration stalledTimeout,
+                                       @Value("${app.concept-extraction.max-concurrent}") int maxConcurrent) {
         this.attemptService = attemptService;
         this.client = client;
+        this.executor = executor;
         this.stalledTimeout = stalledTimeout;
+        this.maxConcurrent = maxConcurrent;
     }
 
-    // 시간 초과 작업 정리 → 대기 작업 실행
+    // 시간 초과 작업 정리 → 빈자리만큼 대기 작업 실행
     public void runPending() {
         for (long attemptId : attemptService.findStalledIds(STAGE, stalledTimeout)) {
+            // 실행 중인 작업 제외
+            if (runningIds.contains(attemptId)) {
+                continue;
+            }
             log.warn("개념 추출 시간 초과. attemptId={}", attemptId);
             runSafely(attemptId, () ->
                     attemptService.fail(attemptId, ErrorCode.AI_SERVICE_UNAVAILABLE.name(), TIMED_OUT));
         }
         for (long attemptId : attemptService.findRunnableIds(STAGE)) {
+            // 빈자리 없음 (다음 회차에 실행)
+            if (runningIds.size() >= maxConcurrent) {
+                return;
+            }
+            // 중복 실행 방지
+            if (runningIds.add(attemptId)) {
+                submit(attemptId);
+            }
+        }
+    }
+
+    // 별도 스레드에 실행 요청
+    private void submit(long attemptId) {
+        try {
+            executor.execute(() -> runAndRelease(attemptId));
+        } catch (TaskRejectedException exception) {
+            // 거절 시 자리 반납 (다음 회차에 실행)
+            runningIds.remove(attemptId);
+            log.warn("개념 추출 실행 요청 거절. attemptId={}, cause={}",
+                    attemptId, exception.getClass().getSimpleName());
+        }
+    }
+
+    // 작업 실행 후 자리 반납
+    private void runAndRelease(long attemptId) {
+        try {
             runSafely(attemptId, () -> run(attemptId));
+        } finally {
+            runningIds.remove(attemptId);
         }
     }
 
