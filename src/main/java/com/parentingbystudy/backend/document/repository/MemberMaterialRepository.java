@@ -3,6 +3,7 @@ package com.parentingbystudy.backend.document.repository;
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.entity.Source;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -43,6 +44,11 @@ public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, 
                   WHERE latest.status_code = 'FAILED'
                     AND latest.applied_at IS NOT NULL
               )
-            """, nativeQuery = true)
+                        """, nativeQuery = true)
     long countForLimit(long memberId);
+
+    // 재구독 시 과목 잠금 해제
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE MemberMaterial m SET m.quotaLocked = false WHERE m.memberId = :memberId AND m.quotaLocked = true")
+    void unlockAll(@Param("memberId") long memberId);
 }
