@@ -229,7 +229,7 @@ class LearningNoteServiceTest {
 
     // 본문과 근거가 모두 있는 정상 칸 1개
     private static BlockRow block(long chapterId, int no) {
-        return new BlockRow(chapterId, no, chapterId * 10, "SUMMARY", "내용", 1L, 3, null, null, null, null);
+        return new BlockRow(chapterId, no, "장 " + no, chapterId * 10, "SUMMARY", "내용", 1L, 3, null, null, null, null, "근거 문장");
     }
 
     // 실제 DB 없이 트랜잭션이 열리고 닫히는 것만 흉내 내고, 어떤 설정으로 열렸는지 기억한다.

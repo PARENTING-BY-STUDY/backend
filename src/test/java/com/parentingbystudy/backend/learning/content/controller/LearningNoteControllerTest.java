@@ -59,15 +59,17 @@ class LearningNoteControllerTest {
     @Test
     void returnsStringIdsAndNestedSources() throws Exception {
         login();
-        var block = new Block("QA", "내용", List.of(new Source("30", "p.3")));
-        var chapter = new Chapter("40", 1, List.of(block));
+        var block = new Block("QA", "내용", List.of(new Source("30", "p.3", "근거 문장")));
+        var chapter = new Chapter("40", 1, "식물", List.of(block));
         when(service.read(10, 20, 30)).thenReturn(new LearningNoteResponse("30", "40", List.of(chapter), List.of()));
         mvc.perform(get(URL)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.documentId").isString())
                 .andExpect(jsonPath("$.currentChapterId").value("40"))
                 .andExpect(jsonPath("$.chapters[0].chapterId").isString())
                 .andExpect(jsonPath("$.chapters[0].no").value(1))
+                .andExpect(jsonPath("$.chapters[0].title").value("식물"))
                 .andExpect(jsonPath("$.chapters[0].blocks[0].sources[0].locator").value("p.3"))
+                .andExpect(jsonPath("$.chapters[0].blocks[0].sources[0].evidenceExcerpt").value("근거 문장"))
                 .andExpect(jsonPath("$.links").isEmpty());
     }
 

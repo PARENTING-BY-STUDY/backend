@@ -144,8 +144,9 @@ class LearningNoteIntegrationTest {
         var blocks = note.chapters().getFirst().blocks();
         assertEquals(2, blocks.size());
         assertEquals("첫째 칸", blocks.getFirst().content());
-        assertEquals(List.of(new Source("401", "p.3"), new Source("401", "p.5")), blocks.getFirst().sources());
-        assertEquals(List.of(new Source("401", "p.5")), blocks.getLast().sources());
+        // 근거가 두 개인 칸도 위치마다 자기 근거 문장이 짝지어져야 한다. (3쪽은 '나', 5쪽은 '가')
+        assertEquals(List.of(new Source("401", "p.3", "나"), new Source("401", "p.5", "가")), blocks.getFirst().sources());
+        assertEquals(List.of(new Source("401", "p.5", "요약 근거")), blocks.getLast().sources());
         assertEquals(note, notes.read(101, 201, 401));
         assertEquals(1, db.queryForObject("SELECT count(*) FROM tbl_chapter_unlock WHERE progress_id=601", Integer.class));
         assertEquals("502", notes.read(102, 202, 402).currentChapterId());
@@ -171,7 +172,7 @@ class LearningNoteIntegrationTest {
         entry.enter(101, 201, 503, false, UUID.randomUUID().toString());
         db.update("UPDATE tbl_note_block_evidence SET evidence_excerpt='' WHERE block_id=702 AND locator_id=801");
         var block = notes.read(101, 201, 401).chapters().getFirst().blocks().getFirst();
-        assertEquals(List.of(new Source("401", "p.3")), block.sources());
+        assertEquals(List.of(new Source("401", "p.3", "나")), block.sources());
     }
 
     @Test
@@ -181,6 +182,8 @@ class LearningNoteIntegrationTest {
         var note = notes.read(101, 201, 401);
         assertEquals("501", note.currentChapterId());
         assertEquals(List.of("503", "501"), note.chapters().stream().map(c -> c.chapterId()).toList());
+        // 장마다 자기 제목이 나와야 한다. 503은 빛, 501은 식물이다.
+        assertEquals(List.of("빛", "식물"), note.chapters().stream().map(c -> c.title()).toList());
         assertEquals("식물 · 7~9줄", note.chapters().getLast().blocks().getFirst().sources().getFirst().locator());
         assertTrue(note.links().isEmpty());
     }
