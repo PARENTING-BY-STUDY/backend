@@ -105,11 +105,13 @@ app:
 
   # 개념 추출
   concept-extraction:
-    # 대기 중인 개념 추출 작업을 확인하는 간격
+    # 대기 작업 확인 간격
     check-interval: 5s
-    # AI 서버가 분석을 마치고 응답할 때까지 기다리는 시간
+    # 최대 동시 분석 수
+    max-concurrent: 3
+    # AI 응답 대기 시간
     read-timeout: 10m
-    # 이 시간이 지나도 처리 중이면 멈춘 것으로 판단해 실패 처리
+    # 시간 초과 기준 (초과 시 실패 처리)
     stalled-timeout: 15m
 
   # 콘텐츠 생성

@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -223,8 +224,10 @@ class DocumentRetryIntegrationTest {
         waitRetryDelay(newAttempt);
         conceptExtractionRunService.runPending();
 
+        // 별도 스레드에서 끝날 때까지 대기
+        await().untilAsserted(() ->
+                assertThat(attempts()).contains("CONCEPT_EXTRACTION 2 COMPLETED"));
         verify(conceptExtractionClient).extract(source, newAttempt);
-        assertThat(attempts()).contains("CONCEPT_EXTRACTION 2 COMPLETED");
     }
 
     // 10. 접수한 콘텐츠 생성 재시도는 새 작업 번호로 AI 서버에 요청

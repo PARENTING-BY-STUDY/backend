@@ -17,10 +17,10 @@ public class ConceptExtractionScheduler {
     // 실행 중 여부
     private final AtomicBoolean running = new AtomicBoolean();
 
-    // 응답을 기다리는 동안 다른 예약 작업이 멈추지 않도록 fixedRate를 사용한다.
+    // 일정 간격으로 대기 작업 확인
     @Scheduled(fixedRateString = "${app.concept-extraction.check-interval}")
     public void runPending() {
-        // AI 요청이 겹치지 않도록 이전 실행이 끝나지 않았다면 건너뛴다.
+        // 중복 실행 방지
         if (!running.compareAndSet(false, true)) {
             return;
         }
