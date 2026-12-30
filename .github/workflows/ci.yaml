@@ -1,0 +1,30 @@
+name: ci
+
+# PR 및 배포 전 검사
+on:
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # 테스트 전용 키
+      JWT_SECRET: ci-test-secret-only-for-github-actions-32bytes
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: JDK 21 설치
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Gradle 준비
+        uses: gradle/actions/setup-gradle@v6
+
+      # DB는 Testcontainers 사용
+      - name: 테스트
+        run: |
+          chmod +x gradlew
+          ./gradlew test
