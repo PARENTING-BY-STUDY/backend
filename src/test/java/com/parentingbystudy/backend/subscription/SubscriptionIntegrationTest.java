@@ -1,6 +1,7 @@
 package com.parentingbystudy.backend.subscription;
 
 import com.parentingbystudy.backend.auth.service.SessionService;
+import com.parentingbystudy.backend.global.idempotency.IdempotencyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -29,6 +31,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -47,6 +52,7 @@ class SubscriptionIntegrationTest {
     @Autowired private SessionService sessions;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper mapper;
+    @MockitoSpyBean private IdempotencyRepository idempotencyRepository;
 
     private String token;
 
@@ -129,6 +135,23 @@ class SubscriptionIntegrationTest {
                     .containsExactlyInAnyOrder(201, 409);
         }
         assertThat(count("SELECT count(*) FROM tbl_subscription_period")).isOne();
+    }
+
+    @Test
+    @DisplayName("처리 중 오류 시 모두 취소, 같은 키로 재신청 가능")
+    void rollback() throws Exception {
+        String key = key();
+        // 구독 등록과 잠금 해제가 끝난 뒤, 응답 저장에서 첫 요청만 실패
+        doThrow(new IllegalStateException("응답 저장 실패")).doCallRealMethod()
+                .when(idempotencyRepository).save(anyLong(), any(), any());
+
+        request(key, MONTHLY).andExpect(status().isInternalServerError());
+        assertThat(count("SELECT count(*) FROM tbl_subscription_period")).isZero();
+        assertThat(count("SELECT count(*) FROM tbl_member_material WHERE material_id = 12 AND quota_locked")).isOne();
+
+        request(key, MONTHLY).andExpect(status().isCreated());
+        assertThat(count("SELECT count(*) FROM tbl_subscription_period")).isOne();
+        assertThat(count("SELECT count(*) FROM tbl_member_material WHERE material_id = 12 AND quota_locked")).isZero();
     }
 
     @ParameterizedTest
