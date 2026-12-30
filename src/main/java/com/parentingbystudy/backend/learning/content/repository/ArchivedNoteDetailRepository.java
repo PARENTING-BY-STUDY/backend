@@ -35,7 +35,7 @@ public class ArchivedNoteDetailRepository {
     // 비어 있거나 공백뿐인 근거 문장은 근거로 치지 않는다.
     public List<ArchivedBlockRow> findBlocks(long archivedNoteId) {
         return jdbcClient.sql("""
-                SELECT s.subtopic_id AS chapter_id, s.sort_no AS no, b.block_id, b.block_type AS type,
+                SELECT s.subtopic_id AS chapter_id, s.sort_no AS no, s.subtopic_title AS title, b.block_id, b.block_type AS type,
                        CASE WHEN jsonb_typeof(b.render_payload -> 'content') = 'string'
                             THEN b.render_payload ->> 'content' END AS content,
                        l.locator_id, l.page_no AS page, l.line_start AS start_line, l.line_end AS end_line,
@@ -58,8 +58,8 @@ public class ArchivedNoteDetailRepository {
     public record ArchivedSubject(Long documentId, String subject) {
     }
 
-    // 조회 결과 한 줄(칸 + 근거 하나). 딸의 정리 노트와 조회하는 테이블이 달라 보관 노트 전용으로 만든다.
-    public record ArchivedBlockRow(Long chapterId, Integer no, Long blockId, String type, String content,
+    // 조회 결과 한 줄(칸 + 근거 하나). title은 장 제목이다. 딸의 정리 노트와 조회하는 테이블이 달라 보관 노트 전용으로 만든다.
+    public record ArchivedBlockRow(Long chapterId, Integer no, String title, Long blockId, String type, String content,
                                    Long locatorId, Integer page, Integer startLine, Integer endLine,
                                    String heading, Integer paragraph, String evidenceExcerpt) {
     }
