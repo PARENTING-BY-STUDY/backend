@@ -1,0 +1,65 @@
+family: PREFIX-task
+networkMode: awsvpc
+requiresCompatibilities:
+  - FARGATE
+cpu: "1024"
+memory: "2048"
+runtimePlatform:
+  cpuArchitecture: X86_64
+  operatingSystemFamily: LINUX
+executionRoleArn: arn:aws:iam::ACCOUNT_ID:role/PREFIX-execution-role
+taskRoleArn: arn:aws:iam::ACCOUNT_ID:role/PREFIX-task-role
+
+containerDefinitions:
+  - name: backend
+    image: ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/PREFIX-backend:1
+    essential: true
+    portMappings:
+      - containerPort: 8080
+        protocol: tcp
+    environment:
+      - name: SPRING_PROFILES_ACTIVE
+        value: prod
+      - name: DB_HOST
+        value: RDS_ENDPOINT
+      - name: DB_PORT
+        value: "5432"
+      - name: DB_NAME
+        value: parenting_by_study
+      - name: DB_USER
+        value: pbs_team
+      # 같은 태스크의 ai 서버
+      - name: AI_BASE_URL
+        value: http://localhost:8000
+      # 요청을 허용할 화면 주소
+      - name: CORS_ALLOWED_ORIGINS
+        value: http://localhost:5173
+      # 임시 폴더 (서버 교체 시 삭제)
+      - name: UPLOAD_DIR
+        value: /app/uploads
+      # 원본 PDF 보관 버킷
+      - name: S3_BUCKET
+        value: PREFIX-uploads-ACCOUNT_ID
+      - name: TZ
+        value: Asia/Seoul
+    secrets:
+      - name: DB_PASSWORD
+        valueFrom: arn:aws:ssm:ap-northeast-2:ACCOUNT_ID:parameter/PREFIX/db-password
+      - name: JWT_SECRET
+        valueFrom: arn:aws:ssm:ap-northeast-2:ACCOUNT_ID:parameter/PREFIX/jwt-secret
+      - name: AI_SERVICE_TOKEN
+        valueFrom: arn:aws:ssm:ap-northeast-2:ACCOUNT_ID:parameter/PREFIX/ai-service-token
+    healthCheck:
+      command:
+        - CMD-SHELL
+        - curl -fsS http://localhost:8080/actuator/health || exit 1
+      interval: 10
+      timeout: 5
+      retries: 10
+      startPeriod: 60
+    logConfiguration:
+      logDriver: awslogs
+      options:
+        awslogs-group: /ecs/PREFIX
+        awslogs-region: ap-northeast-2
+        awslogs-stream-prefix: backend
