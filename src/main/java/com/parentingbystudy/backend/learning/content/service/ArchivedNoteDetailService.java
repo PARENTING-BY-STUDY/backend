@@ -53,7 +53,7 @@ public class ArchivedNoteDetailService {
         List<Block> blocks = group(rows, ArchivedBlockRow::blockId).stream()
                 .map(blockRows -> toBlock(documentId, blockRows))
                 .toList();
-        return new Chapter(first.chapterId().toString(), first.no(), blocks);
+        return new Chapter(first.chapterId().toString(), first.no(), first.title(), blocks);
     }
 
     // 한 칸에 속한 줄(근거마다 한 줄)을 응답의 칸 하나로 만든다.
