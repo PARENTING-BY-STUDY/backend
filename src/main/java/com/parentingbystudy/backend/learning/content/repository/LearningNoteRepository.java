@@ -26,12 +26,16 @@ public class LearningNoteRepository {
                 .uniqueResultOptional();
     }
 
+    // 공개된 장의 칸을 장 제목, 근거 위치, 근거 문장과 함께 조회한다. 근거가 여러 개인 칸은 근거 수만큼 줄이 나온다. (DOC-API-015)
+    // 비어 있거나 공백뿐인 근거 문장은 근거로 치지 않는다.
+    // 조회 결과는 순서대로 BlockRow에 담기므로, SELECT의 컬럼 순서와 BlockRow의 항목 순서를 똑같이 맞춰야 한다.
     public List<BlockRow> findUnlockedBlocks(long memberId, long documentId) {
         return entityManager.unwrap(Session.class).createNativeQuery("""
-                SELECT s.subtopic_id, s.sort_no, b.block_id, b.block_type,
+                SELECT s.subtopic_id, s.sort_no, s.subtopic_title, b.block_id, b.block_type,
                        CASE WHEN jsonb_typeof(b.render_payload -> 'content') = 'string'
                             THEN b.render_payload ->> 'content' END AS content,
-                       l.locator_id, l.page_no, l.line_start, l.line_end, l.heading, l.paragraph_no
+                       l.locator_id, l.page_no, l.line_start, l.line_end, l.heading, l.paragraph_no,
+                       e.evidence_excerpt
                 FROM tbl_member_material m
                 JOIN tbl_subject_progress p ON p.material_id = m.material_id
                 JOIN tbl_chapter_unlock u ON u.progress_id = p.progress_id
@@ -80,8 +84,9 @@ public class LearningNoteRepository {
     public record Subject(Long memberId, Boolean locked, Long currentId) {
     }
 
-    public record BlockRow(Long chapterId, Integer no, Long blockId, String type, String content,
+    // 조회 결과 한 줄(칸 + 근거 하나). title은 장 제목, evidenceExcerpt는 근거 문장이다.
+    public record BlockRow(Long chapterId, Integer no, String title, Long blockId, String type, String content,
                            Long locatorId, Integer page, Integer startLine, Integer endLine,
-                           String heading, Integer paragraph) {
+                           String heading, Integer paragraph, String evidenceExcerpt) {
     }
 }

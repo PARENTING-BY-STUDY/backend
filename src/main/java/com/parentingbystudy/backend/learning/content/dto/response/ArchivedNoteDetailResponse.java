@@ -3,10 +3,9 @@ package com.parentingbystudy.backend.learning.content.dto.response;
 import java.util.List;
 
 // 보관된 정리 노트 한 권의 응답 (DOC-API-008)
-// 장과 칸의 모양은 딸의 정리 노트(DOC-API-015)와 같고, 근거마다 근거 문장(evidenceExcerpt)이 하나 더 있다.
+// 칸과 근거의 모양은 딸의 정리 노트(DOC-API-015)와 같다.
 // 원본 자료를 삭제하면 원문을 다시 열어 볼 수 없으므로 근거 문장을 함께 보여 준다. (기획서 8-1)
-// 딸의 정리 노트 응답에는 근거 문장이 없어야 하므로 그 응답을 고치지 않고 보관 노트 전용으로 따로 만든다.
-// 게임에서 배우는 중인 노트가 아니므로 현재 장과 이전 단원 연결은 담지 않는다.
+// 게임에서 배우는 중인 노트가 아니므로 현재 장과 이전 단원 연결은 담지 않는다. 그래서 응답을 따로 만든다.
 public record ArchivedNoteDetailResponse(String archivedNoteId, String subject, List<Chapter> chapters) {
 
     // 장 하나. no는 장 순서다.
