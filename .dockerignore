@@ -1,0 +1,11 @@
+.git/
+.gradle/
+.idea/
+build/
+docs/
+sql/
+uploads/
+aws/
+.env
+.env.*
+*.md
