@@ -1,0 +1,64 @@
+name: deploy
+
+# develop 병합 시 배포 (수동 실행 가능)
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+# 동시 배포 방지
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  PREFIX: ${{ vars.PREFIX }}
+
+jobs:
+  # 테스트 통과 시에만 배포
+  test:
+    uses: ./.github/workflows/ci.yaml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: AWS 로그인
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ECR 로그인
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # 이미지 태그: 커밋 SHA
+      - name: 이미지 빌드 및 업로드
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.PREFIX }}-backend:${{ github.sha }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      # 환경 변수와 비밀값은 유지
+      - name: 태스크 정의 이미지 변경
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition-family: ${{ env.PREFIX }}-task
+          container-name: backend
+          image: ${{ steps.ecr.outputs.registry }}/${{ env.PREFIX }}-backend:${{ github.sha }}
+
+      # 새 서버 정상 확인까지 대기
+      - name: ECS 배포
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          cluster: ${{ env.PREFIX }}-cluster
+          service: ${{ env.PREFIX }}-service
+          wait-for-service-stability: true
