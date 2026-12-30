@@ -149,14 +149,17 @@ public class LearningNoteService {
                 throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
             }
             var sources = group.stream().filter(row -> row.locatorId() != null)
-                    .map(row -> new Source(document, location(row))).toList();
+                    // 원문 위치와 그 근거 문장을 한 쌍으로 담는다. 근거가 여러 개여도 서로 바뀌지 않는다.
+                    .map(row -> new Source(document, location(row), row.evidenceExcerpt())).toList();
             // 근거가 없는 칸을 그대로 공개하거나 누락하지 않고, 노트 준비가 끝날 때까지 열람을 보류한다. (DOC-API-015, ERD 24)
             if (sources.isEmpty()) {
                 throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING);
             }
             return new Block(first.type(), first.content(), sources);
         }).toList();
-        return new Chapter(rows.getFirst().chapterId().toString(), rows.getFirst().no(), blocks);
+        // 장 번호, 순서, 제목은 같은 장의 모든 줄에서 같으므로 첫 줄의 값을 쓴다.
+        var first = rows.getFirst();
+        return new Chapter(first.chapterId().toString(), first.no(), first.title(), blocks);
     }
 
     private String location(BlockRow row) {

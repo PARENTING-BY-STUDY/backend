@@ -58,7 +58,7 @@ public class ArchivedNoteDetailRepository {
     public record ArchivedSubject(Long documentId, String subject) {
     }
 
-    // 조회 결과 한 줄(칸 + 근거 하나). 딸의 정리 노트가 쓰는 BlockRow에는 근거 문장이 없어 보관 노트 전용으로 만든다.
+    // 조회 결과 한 줄(칸 + 근거 하나). 딸의 정리 노트와 조회하는 테이블이 달라 보관 노트 전용으로 만든다.
     public record ArchivedBlockRow(Long chapterId, Integer no, Long blockId, String type, String content,
                                    Long locatorId, Integer page, Integer startLine, Integer endLine,
                                    String heading, Integer paragraph, String evidenceExcerpt) {
