@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
+import software.amazon.awssdk.core.exception.SdkException;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -31,17 +32,20 @@ public class SourceFileStorage {
     private static final Pattern CONTENT_HASH_PATTERN = Pattern.compile("[0-9a-f]{64}");
 
     private final Path uploadDir;
+    private final S3SourceStorage s3SourceStorage;
     private final SourceRepository sourceRepository;
     private final EntityManager entityManager;
     private final TransactionTemplate cleanupTransaction;
 
     public SourceFileStorage(
             @Value("${app.document.upload-dir}") String uploadDir,
+            S3SourceStorage s3SourceStorage,
             SourceRepository sourceRepository,
             EntityManager entityManager,
             PlatformTransactionManager transactionManager) {
 
         this.uploadDir = Path.of(uploadDir).toAbsolutePath().normalize();
+        this.s3SourceStorage = s3SourceStorage;
         this.sourceRepository = sourceRepository;
         this.entityManager = entityManager;
 
@@ -65,10 +69,17 @@ public class SourceFileStorage {
 
         // 같은 원본의 저장과 롤백 정리가 겹치지 않도록 잠근다.
         lockByHash(contentHash);
-        if (Files.isRegularFile(target)) {
-            return storageKey;
+        if (!Files.isRegularFile(target)) {
+            saveToUploadDir(file, contentHash, target);
         }
 
+        // S3 저장 실패 시 업로드 취소
+        s3SourceStorage.upload(storageKey, target);
+        return storageKey;
+    }
+
+    // 업로드 폴더에 PDF 저장
+    private void saveToUploadDir(MultipartFile file, String contentHash, Path target) {
         try {
             // 최종 PDF와 같은 폴더에 임시 파일을 만든다.
             Files.createDirectories(uploadDir);
@@ -86,11 +97,35 @@ public class SourceFileStorage {
                 // 쓰기나 이동에 실패해서 임시 파일이 남아 있으면 지운다.
                 deleteTemporaryFile(temporaryFile);
             }
-
-            return storageKey;
         } catch (IOException e) {
-            log.error("원본 PDF 저장 실패. 저장 키={}", storageKey, e);
+            log.error("원본 PDF 저장 실패. 저장 키={}", target.getFileName(), e);
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    // 업로드 폴더에 없는 PDF를 S3에서 복원
+    public void restoreIfMissing(String storageKey) {
+        Path target = uploadDir.resolve(storageKey);
+        if (!s3SourceStorage.isEnabled() || Files.isRegularFile(target)) {
+            return;
+        }
+
+        try {
+            Files.createDirectories(uploadDir);
+            Path temporaryFile = Files.createTempFile(uploadDir, "source-", ".tmp");
+
+            try {
+                // 내려받기 완료 후 이동
+                s3SourceStorage.download(storageKey, temporaryFile);
+                Files.move(temporaryFile, target, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                deleteTemporaryFile(temporaryFile);
+            }
+            log.info("S3에서 원본 PDF 복원. 저장 키={}", storageKey);
+        } catch (IOException | SdkException e) {
+            // 자동 재시도 대상
+            log.error("S3 원본 PDF 복원 실패. 저장 키={}", storageKey, e);
+            throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
         }
     }
 
@@ -129,6 +164,7 @@ public class SourceFileStorage {
 
                 try {
                     Files.deleteIfExists(target);
+                    s3SourceStorage.delete(target.getFileName().toString());
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
@@ -147,4 +183,3 @@ public class SourceFileStorage {
         }
     }
 }
-

@@ -139,6 +139,11 @@ app:
   # 학습 자료 업로드 한도
   document:
     upload-dir: ${UPLOAD_DIR:./uploads}
+
+    # S3 버킷 이름 (로컬은 미사용)
+    s3-bucket: ${S3_BUCKET:}
+    s3-region: ${AWS_REGION:ap-northeast-2}
+
     max-file-size-free: 10MB
     max-file-size-paid: 50MB
     max-pdf-pages-free: 50
