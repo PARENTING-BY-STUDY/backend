@@ -62,3 +62,46 @@ jobs:
           cluster: ${{ env.PREFIX }}-cluster
           service: ${{ env.PREFIX }}-service
           wait-for-service-stability: true
+
+  # 실패 시 디스코드 알림
+  notify:
+    needs: [test, deploy]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: 디스코드 알림
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # PR 번호와 제목
+          PR=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | "#\(.number) \(.title)"') || PR="조회 실패"
+
+          # 실패한 단계와 로그 주소
+          JOBS="repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs"
+          STEP=$(gh api "$JOBS" --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // ""') || STEP=""
+          LOG=$(gh api "$JOBS" --jq '[.jobs[] | select(.conclusion == "failure") | .html_url][0] // ""') || LOG=""
+
+          # 단계별 확인할 것
+          case "$STEP" in
+            "테스트") HINT="테스트 실패, PR 작성자가 코드 확인" ;;
+            "AWS 로그인" | "ECR 로그인") HINT="GitHub Secrets의 AWS 키 확인" ;;
+            "이미지 빌드 및 업로드") HINT="Dockerfile, ECR 이름(PREFIX) 확인" ;;
+            "태스크 정의 이미지 변경") HINT="태스크 정의 이름(PREFIX) 확인" ;;
+            "ECS 배포") HINT="새 서버 시작 실패, CloudWatch 로그 확인" ;;
+            *) HINT="로그에서 확인" ;;
+          esac
+
+          # 메시지 전송
+          jq -n --arg pr "${PR:-없음}" --arg step "${STEP:-확인 불가}" --arg hint "$HINT" \
+            --arg url "${LOG:-https://github.com/$REPO/actions/runs/$RUN}" \
+            '{content: "🚨 **backend 배포 실패**\n- PR: \($pr)\n- 실패 단계: \($step)\n- 확인할 것: \($hint)\n- [실패 로그 바로 가기](<\($url)>)", allowed_mentions: {parse: []}}' \
+            | curl -fsS -H "Content-Type: application/json" -d @- "$WEBHOOK_URL"
