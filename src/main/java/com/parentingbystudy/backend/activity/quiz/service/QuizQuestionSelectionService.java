@@ -136,7 +136,19 @@ public class QuizQuestionSelectionService {
                 .forEach(question -> prioritized.putIfAbsent(
                         question.getQuestionId(), question));
 
-        // 4. 이전 소주제 복습 시 부족한 수량을 같은 유형의 검증 문항으로 채운다.
+        // 4. 현재 소주제의 부족분은 오래전에 맞힌 문항부터 채운다.
+        if (!fallback && prioritized.size() < requiredCount) {
+            candidates.stream()
+                    .filter(question -> isCorrect(
+                            latestHistory.get(question.getQuestionId())))
+                    .sorted(Comparator.comparing((Question question) ->
+                                    latestHistory.get(question.getQuestionId()).getAnsweredAt())
+                            .thenComparing(Question::getQuestionId))
+                    .forEach(question -> prioritized.putIfAbsent(
+                            question.getQuestionId(), question));
+        }
+
+        // 5. 이전 소주제 복습 시 부족한 수량을 같은 유형의 검증 문항으로 채운다.
         if (fallback) {
             candidates.forEach(question -> prioritized.putIfAbsent(
                     question.getQuestionId(), question));

@@ -622,6 +622,44 @@ class QuizStartIntegrationTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    void fillsCurrentSubtopicWithCorrectQuestionsAfterIncorrectOne()
+            throws Exception {
+
+        prepareCompletedQuizHistory();
+
+        mvc.perform(startRequest(
+                        sessions.issue(MEMBER_ID),
+                        GAME_ID, NEXT_SLOT_ID, newKey()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.questionCount").value(3));
+
+        // 오답을 먼저 내고 심화 문항이 없는 두 자리는 오래전에 맞힌 순서로 채운다.
+        assertThat(issuedQuestionIds(NEXT_SLOT_ID))
+                .containsExactly(4902L, 4903L, 4901L);
+
+        assertStarted(NEXT_SLOT_ID, 3, 50, 4501L);
+    }
+
+    @Test
+    void reviewsCurrentSubtopicWhenAllQuestionsWereCorrect()
+            throws Exception {
+
+        prepareCompletedQuizHistory(true);
+
+        mvc.perform(startRequest(
+                        sessions.issue(MEMBER_ID),
+                        GAME_ID, NEXT_SLOT_ID, newKey()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.questionCount").value(3));
+
+        // 오답과 심화 문항이 모두 없으면 오래전에 맞힌 문항부터 중복 없이 출제한다.
+        assertThat(issuedQuestionIds(NEXT_SLOT_ID))
+                .containsExactly(4903L, 4902L, 4901L);
+
+        assertStarted(NEXT_SLOT_ID, 3, 50, 4501L);
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 2})
     void fallsBackToPreviousSubtopicWhenNewTopicHasTooFewQuestions(
@@ -780,6 +818,10 @@ class QuizStartIntegrationTest {
 
     // 이전 행동칸에서 완료한 4지선다 풀이 이력을 구성한다.
     private void prepareCompletedQuizHistory() {
+        prepareCompletedQuizHistory(false);
+    }
+
+    private void prepareCompletedQuizHistory(boolean secondQuestionCorrect) {
         jdbc.update("""
                 UPDATE tbl_action_slot
                 SET status_code = 'COMPLETED',
@@ -801,7 +843,7 @@ class QuizStartIntegrationTest {
                 """, NEXT_SLOT_ID);
 
         saveCompletedQuestion(4901L, 1, true, 1);
-        saveCompletedQuestion(4902L, 2, false, 2);
+        saveCompletedQuestion(4902L, 2, secondQuestionCorrect, 2);
         saveCompletedQuestion(4903L, 3, true, 5);
 
         jdbc.update("""
