@@ -85,8 +85,22 @@ public class MemberMaterial {
         return removedAt != null;
     }
 
-    // 삭제한 과목을 복원할 때 과목 ID와 최초 등록 시각을 유지한다.
+    // 삭제한 과목 복원 (한도 확인 후 호출, 이전 한도 잠금 해제)
     public void restore() {
         this.removedAt = null;
+        this.quotaLocked = false;
+    }
+
+    // 과목 삭제 (진도와 최초 등록 시각은 유지)
+    public void remove(Instant now) {
+        if (now == null) {
+            throw new IllegalArgumentException("과목 삭제 시 삭제 시각은 null일 수 없습니다.");
+        }
+
+        if (isRemoved()) {
+            throw new IllegalStateException("이미 삭제한 과목입니다.");
+        }
+
+        this.removedAt = now;
     }
 }

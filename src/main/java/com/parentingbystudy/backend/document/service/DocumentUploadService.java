@@ -42,6 +42,7 @@ public class DocumentUploadService {
     private final DocumentStatusQueryRepository statusQueryRepository;
     private final DocumentAiFallbackRepository fallbackRepository;
     private final DocumentLimitService documentLimitService;
+    private final DocumentRestoreService documentRestoreService;
     private final IdempotencyService idempotencyService;
 
     private final PdfInspector pdfInspector;
@@ -59,6 +60,7 @@ public class DocumentUploadService {
             DocumentStatusQueryRepository statusQueryRepository,
             DocumentAiFallbackRepository fallbackRepository,
             DocumentLimitService documentLimitService,
+            DocumentRestoreService documentRestoreService,
             IdempotencyService idempotencyService,
             SourceRepository sourceRepository,
             MemberMaterialRepository memberMaterialRepository,
@@ -83,6 +85,7 @@ public class DocumentUploadService {
         this.statusQueryRepository = statusQueryRepository;
         this.fallbackRepository = fallbackRepository;
         this.documentLimitService = documentLimitService;
+        this.documentRestoreService = documentRestoreService;
         this.idempotencyService = idempotencyService;
         this.subjectProgressService = subjectProgressService;
         this.pdfInspector = pdfInspector;
@@ -123,9 +126,9 @@ public class DocumentUploadService {
         // 2. 본인 중복 업로드 확인 (한도 검사보다 먼저)
         documentLimitService.lockMember(memberId);
         Source existing = sourceRepository.findByContentHash(contentHash).orElse(null);
-        // TODO: 과목 삭제 기능 추가 시 삭제한 과목은 복원한다. (DOC-API-002)
-        if (existing != null
-                && memberMaterialRepository.findByMemberIdAndSource(memberId, existing).isPresent()) {
+        MemberMaterial owned = existing == null ? null
+                : memberMaterialRepository.findByMemberIdAndSource(memberId, existing).orElse(null);
+        if (owned != null && !owned.isRemoved()) {
             throw new BusinessException(ErrorCode.DOCUMENT_ALREADY_UPLOADED);
         }
 
@@ -141,16 +144,22 @@ public class DocumentUploadService {
             requirePageLimit(source.getPdfPageCount(), maxPages);
         }
 
-        // 5. 과목과 진도 생성
-        MemberMaterial material = memberMaterialRepository.save(
-                new MemberMaterial(memberId, source, fileName, clock.instant()));
-        subjectProgressService.createProgress(material.getMaterialId());
+        // 5. 삭제 후 재업로드 시 기존 과목 복원, 아닐 시 과목과 진도 생성
+        boolean restored = owned != null;
+        MemberMaterial material = owned;
+        if (restored) {
+            documentRestoreService.restore(material);
+        } else {
+            material = memberMaterialRepository.save(
+                    new MemberMaterial(memberId, source, fileName, clock.instant()));
+            subjectProgressService.createProgress(material.getMaterialId());
+        }
 
         // 6. 재사용한 원본의 처리 실패 시 실패한 단계부터 다시 예약한다.
         retryIfFailed(source.getSourceId(), material.getMaterialId());
 
-        return DocumentUploadResponse.of(
-                material.getMaterialId(), DocumentStatusRule.decide(findLatestAttempt(material.getMaterialId())));
+        Status status = DocumentStatusRule.decide(findLatestAttempt(material.getMaterialId()));
+        return DocumentUploadResponse.of(material.getMaterialId(), status, restored);
     }
 
     // 새 원본을 저장하고 색인을 예약한다.

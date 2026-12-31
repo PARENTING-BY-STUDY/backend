@@ -32,11 +32,16 @@ public class DocumentLimitService {
     // 보관 한도 초과 시 거절 (회원 잠금 후 호출)
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireAvailable(long memberId) {
-        boolean paid = resourceAccessRepository.subscriptionActive(memberId, clock.instant());
-        int limit = paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT;
-
-        if (memberMaterialRepository.countForLimit(memberId) >= limit) {
+        if (memberMaterialRepository.countForLimit(memberId) >= currentLimit(memberId)) {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
+        }
+    }
+
+    // 과목 삭제 후 남은 과목이 한도 이내면 잠금 해제 (DOC-API-002)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void unlockIfWithinLimit(long memberId) {
+        if (memberMaterialRepository.countForLimit(memberId) <= currentLimit(memberId)) {
+            memberMaterialRepository.unlockAll(memberId);
         }
     }
 
@@ -44,5 +49,11 @@ public class DocumentLimitService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void unlockMaterials(long memberId) {
         memberMaterialRepository.unlockAll(memberId);
+    }
+
+    // 구독 여부에 따른 보관 한도 조회
+    private int currentLimit(long memberId) {
+        boolean paid = resourceAccessRepository.subscriptionActive(memberId, clock.instant());
+        return paid ? DocumentConstants.PAID_MATERIAL_LIMIT : DocumentConstants.FREE_MATERIAL_LIMIT;
     }
 }

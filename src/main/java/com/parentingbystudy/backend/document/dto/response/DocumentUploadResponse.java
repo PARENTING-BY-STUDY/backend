@@ -10,11 +10,11 @@ public record DocumentUploadResponse(
         Status status,
         // 처리 상태 조회 주소
         String statusUrl,
-        // 삭제한 과목 복원 여부 (MVP는 false로 고정)
+        // 기존 과목 복원 여부 (삭제 후 재업로드 시 true)
         boolean restored
 ) {
-    public static DocumentUploadResponse of(long documentId, Status status) {
+    public static DocumentUploadResponse of(long documentId, Status status, boolean restored) {
         String id = String.valueOf(documentId);
-        return new DocumentUploadResponse(id, status, "/v1/documents/" + id, false);
+        return new DocumentUploadResponse(id, status, "/v1/documents/" + id, restored);
     }
 }

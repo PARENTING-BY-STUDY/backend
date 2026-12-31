@@ -2,7 +2,9 @@ package com.parentingbystudy.backend.document.repository;
 
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.entity.Source;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +21,10 @@ public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, 
     // 회원이 같은 공통 원본으로 등록한 과목을 조회한다. 삭제한 과목도 포함한다.
     Optional<MemberMaterial> findByMemberIdAndSource(Long memberId, Source source);
 
+    // 삭제할 과목 잠금 (소주제 진입과 동시 처리 방지)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<MemberMaterial> findForUpdateByMaterialIdAndMemberId(Long materialId, Long memberId);
+    
     // 보관 한도에 포함되는 과목 수 조회 (삭제, 학습 완료, 처리 실패 제외)
     @Query(value = """
             SELECT COUNT(*)
