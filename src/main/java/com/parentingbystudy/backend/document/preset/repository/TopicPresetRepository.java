@@ -35,10 +35,12 @@ public class TopicPresetRepository {
                 .optional();
     }
 
+    // 과목과 프리셋 연결 (이미 연결된 과목은 그대로 유지)
     public void linkMaterial(long materialId, int presetId) {
         jdbcClient.sql("""
                         INSERT INTO tbl_member_material_preset (material_id, preset_id)
                         VALUES (:materialId, :presetId)
+                        ON CONFLICT (material_id) DO NOTHING
                         """)
                 .param("materialId", materialId)
                 .param("presetId", presetId)
