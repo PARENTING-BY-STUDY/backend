@@ -132,8 +132,12 @@ public class DocumentUploadService {
             throw new BusinessException(ErrorCode.DOCUMENT_ALREADY_UPLOADED);
         }
 
-        // 3. 구독별 과목 수 한도
-        documentLimitService.requireAvailable(memberId);
+        // 3. 구독별 과목 수 한도 (학습 완료 과목 복원 시 제외)
+        if (owned != null) {
+            documentLimitService.requireRestorable(owned);
+        } else {
+            documentLimitService.requireAvailable(memberId);
+        }
 
         // 4. 원본 등록. 이미 등록된 파일은 재사용하고, 쪽수 한도는 똑같이 적용한다.
         int maxPages = paid ? paidMaxPages : freeMaxPages;

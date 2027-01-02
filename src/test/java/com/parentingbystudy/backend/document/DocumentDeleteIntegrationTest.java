@@ -267,8 +267,7 @@ class DocumentDeleteIntegrationTest {
     @DisplayName("삭제 후 같은 프리셋 선택 시 기존 과목 복원, 프리셋 연결 유지")
     void restoreByPreset() throws Exception {
         jdbc.update("DELETE FROM tbl_member_material WHERE material_id = 12");
-        jdbc.update("INSERT INTO tbl_source_preset (preset_id, source_id, preset_name) VALUES (1, 11, '생물 기초')");
-        jdbc.update("INSERT INTO tbl_member_material_preset (material_id, preset_id) VALUES (11, 1)");
+        addPreset();
         remove(DOCUMENT).andExpect(status().isOk());
 
         selectPreset().andExpect(status().isCreated()).andExpect(jsonPath("$.documentId").value("11"));
@@ -278,6 +277,49 @@ class DocumentDeleteIntegrationTest {
         assertThat(count("SELECT count(*) FROM tbl_member_material_preset WHERE material_id = 11")).isOne();
         assertThat(count("SELECT count(*) FROM tbl_chapter_unlock WHERE progress_id = 11")).isOne();
         expectError(selectPreset(), 409, "PRESET_ALREADY_SELECTED");
+    }
+
+    @Test
+    @DisplayName("한도가 차도 학습 완료 과목은 업로드로 복원, 완료 상태와 진도 유지")
+    void restoreCompletedByUpload() throws Exception {
+        MockMultipartFile file = pdf();
+        long documentId = uploadReadyDocument(file);
+        completeLearning(documentId);
+        String progress = progressOf(documentId);
+        remove(documentId).andExpect(status().isOk());
+        upload(pdf()).andExpect(status().isAccepted());
+
+        upload(file).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.documentId").value(String.valueOf(documentId)))
+                .andExpect(jsonPath("$.status").value("READY"))
+                .andExpect(jsonPath("$.restored").value(true));
+
+        assertThat(isRemoved(documentId)).isFalse();
+        assertThat(archivedNoteCount(documentId)).isZero();
+        assertThat(progressOf(documentId)).isEqualTo(progress);
+        // 완료 과목 복원 후에도 새 과목은 한도 적용
+        expectError(upload(pdf()), 403, "DOCUMENT_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    @DisplayName("한도가 차도 학습 완료 프리셋은 복원, 학습 중이던 프리셋은 403")
+    void restoreCompletedByPreset() throws Exception {
+        // 남은 자료 2로 무료 한도 1개가 찬 상태
+        addPreset();
+        remove(DOCUMENT).andExpect(status().isOk());
+
+        expectError(selectPreset(), 403, "DOCUMENT_LIMIT_EXCEEDED");
+        assertThat(isRemoved(DOCUMENT)).isTrue();
+        assertThat(archivedNoteCount(DOCUMENT)).isOne();
+
+        completeLearning(DOCUMENT);
+        String progress = progressOf(DOCUMENT);
+        selectPreset().andExpect(status().isCreated())
+                .andExpect(jsonPath("$.documentId").value("11"))
+                .andExpect(jsonPath("$.status").value("READY"));
+        assertThat(isRemoved(DOCUMENT)).isFalse();
+        assertThat(archivedNoteCount(DOCUMENT)).isZero();
+        assertThat(progressOf(DOCUMENT)).isEqualTo(progress);
     }
 
     @Test
@@ -384,6 +426,25 @@ class DocumentDeleteIntegrationTest {
         return mvc.perform(post("/v1/documents/{documentId}/retries", documentId)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header("Idempotency-Key", key));
+    }
+
+    // 자료 1을 1번 프리셋으로 추가한 과목으로 변경
+    private void addPreset() {
+        jdbc.update("INSERT INTO tbl_source_preset (preset_id, source_id, preset_name) VALUES (1, 11, '생물 기초')");
+        jdbc.update("INSERT INTO tbl_member_material_preset (material_id, preset_id) VALUES (11, 1)");
+    }
+
+    // 모든 소주제를 학습한 상태로 변경
+    private void completeLearning(long documentId) {
+        jdbc.update("UPDATE tbl_subject_progress SET completed_at = now() WHERE material_id = ?", documentId);
+    }
+
+    // 진도 번호, 현재 소주제, 완료 시각
+    private String progressOf(long documentId) {
+        return jdbc.queryForObject("""
+                SELECT concat_ws('/', progress_id, coalesce(current_subtopic_id, 0), completed_at)
+                FROM tbl_subject_progress WHERE material_id = ?
+                """, String.class, documentId);
     }
 
     // 과목 삭제 요청 (요청 키 없음)

@@ -53,6 +53,17 @@ public interface MemberMaterialRepository extends JpaRepository<MemberMaterial, 
             """, nativeQuery = true)
     long countForLimit(long memberId);
 
+    // 학습 완료 과목 여부 조회 (보관 한도 제외 대상)
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM tbl_subject_progress p
+                WHERE p.material_id = :materialId
+                  AND p.completed_at IS NOT NULL
+            )
+            """, nativeQuery = true)
+    boolean isLearningCompleted(long materialId);
+
     // 재구독 시 과목 잠금 해제
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE MemberMaterial m SET m.quotaLocked = false WHERE m.memberId = :memberId AND m.quotaLocked = true")
