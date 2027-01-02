@@ -354,7 +354,8 @@ API를 구현하거나 변경할 때는 [API 작성 규칙](docs/api-convention.
 
 ## 13. AI 서버 연동
 
-- 업로드 시 Backend에서 PDF 쪽수와 텍스트 추출 가능 여부를 검사한다. 쪽수 초과 시 413 `PDF_PAGE_LIMIT_EXCEEDED`, 텍스트 추출 불가 시 422 `PDF_TEXT_UNREADABLE`을 반환한다. 검증용 추출 결과는 저장하지 않는다.
+- 업로드는 현재 PDF만 지원하고, 다른 형식은 415 `FILE_TYPE_UNSUPPORTED`를 반환한다. TXT·Word·한글·Markdown은 고도화에서 추가한다.
+- 업로드 시 Backend에서 파일을 검사하고 추출 결과는 저장하지 않는다. 암호 `FILE_PASSWORD_PROTECTED`, 손상 `FILE_INVALID`, 텍스트 없음 `FILE_TEXT_UNREADABLE`은 422, PDF 쪽수 초과 `PDF_PAGE_LIMIT_EXCEEDED`는 413을 반환한다.
 - 파일당 상한은 `spring.servlet.multipart.max-file-size`를 따르고 회원 유형별 한도는 Service에서 `app.document.*`로 검사한다. 용량을 초과하면 413 `FILE_TOO_LARGE`를 반환한다.
 - 채팅 답변과 주관식 채점은 동기로, 자료 분석과 수확제 콘텐츠 생성은 비동기로 처리한다.
 - AI 서버 호출의 재시도 횟수는 `app.ai.max-retries` 설정을 따른다.
