@@ -118,7 +118,31 @@ public class SourceCleanupRepository {
                 .update();
     }
 
-    // 8. 정리 실패 기록 (최대 횟수 도달 시 FAILED)
+    // 8. 그래프 삭제 예약
+    public void registerGraph(long sourceId, Instant now) {
+        jdbcClient.sql("""
+                        INSERT INTO tbl_source_cleanup (source_id, target_type, target_key, created_at)
+                        VALUES (:sourceId, 'GRAPH', :targetKey, :now)
+                        """)
+                .param("sourceId", sourceId)
+                .param("targetKey", String.valueOf(sourceId))
+                .param("now", now.atOffset(ZoneOffset.UTC))
+                .update();
+    }
+
+    // 9. 예약된 그래프 삭제 작업 조회
+    public List<CleanupTarget> findPendingGraphs() {
+        return jdbcClient.sql("""
+                        SELECT cleanup_id, source_id, target_key
+                        FROM tbl_source_cleanup
+                        WHERE target_type = 'GRAPH' AND status_code = 'PENDING'
+                        ORDER BY cleanup_id
+                        """)
+                .query(CleanupTarget.class)
+                .list();
+    }
+
+    // 10. 정리 실패 기록 (최대 횟수 도달 시 FAILED)
     public void recordFailure(long cleanupId, String reason, int maxRetries) {
         jdbcClient.sql("""
                         UPDATE tbl_source_cleanup
@@ -133,7 +157,7 @@ public class SourceCleanupRepository {
                 .update();
     }
 
-    // 정리할 원본 파일
+    // 정리할 원본 파일 또는 그래프
     public record CleanupTarget(long cleanupId, long sourceId, String targetKey) {
     }
 }
