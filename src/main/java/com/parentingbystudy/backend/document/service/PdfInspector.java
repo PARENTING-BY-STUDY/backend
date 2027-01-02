@@ -4,6 +4,7 @@ import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
@@ -14,19 +15,36 @@ import java.io.IOException;
 @Component
 public class PdfInspector {
 
-    // 쪽수를 반환한다. 읽을 수 없는 PDF는 422로 거절한다.
+    // 쪽수 반환. 암호, 손상, 텍스트 없음 순서로 확인한다.
     public int inspect(MultipartFile file) {
-        try (PDDocument document = Loader.loadPDF(file.getBytes())) {
+        byte[] content = readContent(file);
+
+        try (PDDocument document = Loader.loadPDF(content)) {
             int pageCount = document.getNumberOfPages();
 
-            if (pageCount < 1 || !hasText(document, pageCount)) {
-                throw new BusinessException(ErrorCode.PDF_TEXT_UNREADABLE);
+            if (pageCount < 1) {
+                throw new BusinessException(ErrorCode.FILE_INVALID);
+            }
+            if (!hasText(document, pageCount)) {
+                throw new BusinessException(ErrorCode.FILE_TEXT_UNREADABLE);
             }
 
             return pageCount;
+        } catch (InvalidPasswordException e) {
+            // 열람 암호 필요 (IOException의 하위 예외라 먼저 처리)
+            throw new BusinessException(ErrorCode.FILE_PASSWORD_PROTECTED);
         } catch (IOException e) {
-            // 열람 암호·손상 파일
-            throw new BusinessException(ErrorCode.PDF_TEXT_UNREADABLE);
+            // 손상되었거나 PDF가 아닌 파일
+            throw new BusinessException(ErrorCode.FILE_INVALID);
+        }
+    }
+
+    // 업로드 파일 읽기 (실패 시 서버 오류)
+    private byte[] readContent(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
     }
 
