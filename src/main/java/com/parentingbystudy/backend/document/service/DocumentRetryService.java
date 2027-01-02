@@ -58,7 +58,9 @@ public class DocumentRetryService {
         // 회원 → 원본 파일 순서로 잠금 (업로드와 같은 순서)
         documentLimitService.lockMember(memberId);
 
+        // 잠금 대기 중 삭제된 과목은 404
         MemberMaterial material = memberMaterialRepository.findById(documentId)
+                .filter(found -> !found.isRemoved())
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
         long sourceId = material.getSource().getSourceId();
 
