@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.document.service;
 
+import com.parentingbystudy.backend.document.cleanup.SourceCleanupService;
 import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
 import com.parentingbystudy.backend.document.dto.response.DocumentUploadResponse;
 import com.parentingbystudy.backend.document.entity.FileFormat;
@@ -48,6 +49,7 @@ public class DocumentUploadService {
     private final PdfInspector pdfInspector;
     private final ContentHasher contentHasher;
     private final SourceFileStorage sourceFileStorage;
+    private final SourceCleanupService sourceCleanupService;
     private final Clock clock;
 
     private final long freeMaxBytes;
@@ -71,6 +73,7 @@ public class DocumentUploadService {
             PdfInspector pdfInspector,
             ContentHasher contentHasher,
             SourceFileStorage sourceFileStorage,
+            SourceCleanupService sourceCleanupService,
             Clock clock,
 
             @Value("${app.document.max-file-size-free}") String freeMaxSize,
@@ -91,6 +94,7 @@ public class DocumentUploadService {
         this.pdfInspector = pdfInspector;
         this.contentHasher = contentHasher;
         this.sourceFileStorage = sourceFileStorage;
+        this.sourceCleanupService = sourceCleanupService;
         this.clock = clock;
         this.freeMaxBytes = DataSize.parse(freeMaxSize).toBytes();
         this.paidMaxBytes = DataSize.parse(paidMaxSize).toBytes();
@@ -125,7 +129,7 @@ public class DocumentUploadService {
 
         // 2. 본인 중복 업로드 확인 (한도 검사보다 먼저)
         documentLimitService.lockMember(memberId);
-        Source existing = sourceRepository.findByContentHash(contentHash).orElse(null);
+        Source existing = sourceRepository.findForUpdateByContentHash(contentHash).orElse(null);
         MemberMaterial owned = existing == null ? null
                 : memberMaterialRepository.findByMemberIdAndSource(memberId, existing).orElse(null);
         if (owned != null && !owned.isRemoved()) {
@@ -146,6 +150,8 @@ public class DocumentUploadService {
             source = registerSource(file, contentHash, maxPages);
         } else {
             requirePageLimit(source.getPdfPageCount(), maxPages);
+            // 7일 안에 재업로드 시 원본 정리 취소
+            sourceCleanupService.cancel(source.getSourceId(), file, contentHash);
         }
 
         // 5. 삭제 후 재업로드 시 기존 과목 복원, 아닐 시 과목과 진도 생성
