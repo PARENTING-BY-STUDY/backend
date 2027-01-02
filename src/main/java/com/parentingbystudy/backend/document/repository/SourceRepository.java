@@ -15,4 +15,8 @@ public interface SourceRepository extends JpaRepository<Source, Long> {
     // 결과 반영과 재시도가 같은 자료를 동시에 처리하지 않도록 잠근다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Source> findForUpdateBySourceId(Long sourceId);
+
+    // 업로드와 원본 정리가 동시에 실행되지 않도록 잠근다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Source> findForUpdateByContentHash(String contentHash);
 }

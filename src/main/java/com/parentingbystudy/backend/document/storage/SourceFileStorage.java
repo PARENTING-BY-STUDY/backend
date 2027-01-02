@@ -129,6 +129,16 @@ public class SourceFileStorage {
         }
     }
 
+    // 7일이 지난 원본 파일 삭제 (업로드 폴더, S3)
+    public void delete(String storageKey) {
+        try {
+            Files.deleteIfExists(uploadDir.resolve(storageKey));
+            s3SourceStorage.delete(storageKey);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     // 같은 해시의 파일 저장과 롤백 정리가 겹치지 않도록 잠근다.
     private void lockByHash(String contentHash) {
         entityManager.createNativeQuery("""
