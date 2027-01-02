@@ -33,14 +33,18 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -274,6 +278,112 @@ class DocumentDeleteIntegrationTest {
         assertThat(count("SELECT count(*) FROM tbl_member_material_preset WHERE material_id = 11")).isOne();
         assertThat(count("SELECT count(*) FROM tbl_chapter_unlock WHERE progress_id = 11")).isOne();
         expectError(selectPreset(), 409, "PRESET_ALREADY_SELECTED");
+    }
+
+    @Test
+    @DisplayName("삭제 처리 중 들어온 재시도는 삭제 완료 후 404, 작업 미등록")
+    void retryWaitingForDeletion() throws Exception {
+        failDocument();
+
+        List<String> results = sendInOrder(key -> remove(DOCUMENT, key), key -> retry(DOCUMENT, key));
+
+        assertThat(results).containsExactly("200", "404 DOCUMENT_NOT_FOUND");
+        assertThat(isRemoved(DOCUMENT)).isTrue();
+        assertThat(archivedNoteCount(DOCUMENT)).isOne();
+        assertThat(attempts(DOCUMENT)).containsExactly("CONTENT_GENERATION 1 FAILED");
+    }
+
+    @Test
+    @DisplayName("재시도 접수 중 들어온 삭제는 접수 완료 후 409, 과목 유지")
+    void deletionWaitingForRetry() throws Exception {
+        failDocument();
+
+        List<String> results = sendInOrder(key -> retry(DOCUMENT, key), key -> remove(DOCUMENT, key));
+
+        assertThat(results).containsExactly("202", "409 DOCUMENT_PROCESSING");
+        assertThat(isRemoved(DOCUMENT)).isFalse();
+        assertThat(archivedNoteCount(DOCUMENT)).isZero();
+        assertThat(attempts(DOCUMENT))
+                .containsExactly("CONTENT_GENERATION 1 FAILED", "CONTENT_GENERATION 2 PENDING");
+    }
+
+    // 요청 키를 받아 보내는 요청
+    private interface KeyRequest {
+        ResultActions send(String key) throws Exception;
+    }
+
+    // 첫 요청이 커밋 직전에 멈춘 동안 두 번째 요청이 회원 잠금을 기다리게 한 뒤, 두 응답을 순서대로 반환
+    private List<String> sendInOrder(KeyRequest first, KeyRequest second) throws Exception {
+        String firstKey = UUID.randomUUID().toString();
+        var beforeCommit = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            Object saved = invocation.callRealMethod();
+            beforeCommit.countDown();
+            if (!release.await(30, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("첫 요청 대기 시간 초과");
+            }
+            return saved;
+        }).when(idempotencyRepository).save(eq(MEMBER), eq(UUID.fromString(firstKey)), any());
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                var firstResult = executor.submit(() -> result(first.send(firstKey)));
+                assertThat(beforeCommit.await(15, TimeUnit.SECONDS)).isTrue();
+
+                var secondResult = executor.submit(() -> result(second.send(UUID.randomUUID().toString())));
+                // 삭제 여부를 먼저 확인한 뒤 회원 잠금을 요청하므로, 잠금 대기 중이면 그 확인은 이미 통과한 상태
+                await().atMost(15, TimeUnit.SECONDS).until(this::isWaitingForMemberLock);
+                assertThat(secondResult.isDone()).isFalse();
+
+                release.countDown();
+                return List.of(firstResult.get(15, TimeUnit.SECONDS), secondResult.get(15, TimeUnit.SECONDS));
+            } finally {
+                // 중간에 실패해도 첫 요청이 계속 멈춰 있지 않도록 해제
+                release.countDown();
+            }
+        }
+    }
+
+    // 회원 잠금을 기다리는 요청이 있는지 확인
+    private boolean isWaitingForMemberLock() {
+        return count("""
+                SELECT count(*) FROM pg_locks
+                WHERE locktype = 'advisory' AND NOT granted
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                """) == 1;
+    }
+
+    // 성공 시 상태 코드, 실패 시 상태 코드와 오류 코드
+    private String result(ResultActions actions) throws Exception {
+        var response = actions.andReturn().getResponse();
+        if (response.getStatus() < 400) {
+            return String.valueOf(response.getStatus());
+        }
+        return response.getStatus() + " "
+                + mapper.readTree(response.getContentAsString()).get("businessCode").asString();
+    }
+
+    // 재시도할 수 있는 최종 실패 상태로 변경 (한도에 걸리지 않도록 다른 과목은 제거)
+    private void failDocument() {
+        jdbc.update("DELETE FROM tbl_member_material WHERE material_id = ?", LOCKED_DOCUMENT);
+        jdbc.update("UPDATE tbl_source_processing_attempt SET status_code = 'FAILED' WHERE source_id = 11");
+    }
+
+    // 과목의 단계별 처리 이력
+    private List<String> attempts(long documentId) {
+        return jdbc.queryForList("""
+                SELECT stage_code || ' ' || attempt_no || ' ' || status_code
+                FROM tbl_source_processing_attempt JOIN tbl_member_material USING (source_id)
+                WHERE material_id = ? ORDER BY source_attempt_id
+                """, String.class, documentId);
+    }
+
+    // 자료 처리 재시도 요청
+    private ResultActions retry(long documentId, String key) throws Exception {
+        return mvc.perform(post("/v1/documents/{documentId}/retries", documentId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header("Idempotency-Key", key));
     }
 
     // 과목 삭제 요청 (요청 키 없음)
