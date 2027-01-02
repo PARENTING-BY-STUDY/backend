@@ -169,7 +169,7 @@ activity/
 
 ### 예외 구조
 
-- `document`는 기본 계층과 보조 패키지를 함께 사용한다. 파일 저장 클래스는 `document/storage`에, 처리 상태 재확인 등 예약 작업은 `document/scheduler`에 직접 둔다. 두 패키지 안에 계층을 다시 만들지 않는다.
+- `document`는 기본 계층과 보조 패키지를 함께 사용한다. 파일 저장 클래스는 `document/storage`에, 처리 상태 재확인 등 예약 작업은 `document/scheduler`에, 예약 작업을 포함한 원본 정리 클래스는 `document/cleanup`에 직접 둔다. 세 패키지 안에 계층을 다시 만들지 않는다.
 - `debug`는 기존 `controller`와 `service`를 사용한다. 기능별로 컨트롤러를 분리하고 운영 프로필에서는 비활성화한다.
 - `scheduler`, `event`, `policy` 등 선택 패키지는 필요한 경우에만 추가한다.
 
