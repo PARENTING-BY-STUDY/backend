@@ -14,18 +14,25 @@ public class SourceCleanupScheduler {
 
     private final SourceCleanupService cleanupService;
 
-    // 7일이 지난 원본을 주기적으로 확인해 정리
+    // 1시간마다 파일 정리 후 그래프 삭제
     @Scheduled(fixedDelayString = "${app.source-cleanup.check-interval}")
     public void runPending() {
         for (CleanupTarget target : cleanupService.findRunnable()) {
-            try {
-                cleanupService.clean(target);
-            } catch (RuntimeException exception) {
-                // 한 파일 삭제 실패 시 기록 후 다음 파일로 진행
-                String cause = exception.getClass().getSimpleName();
-                log.error("원본 정리 실패. sourceId={}, cause={}", target.sourceId(), cause);
-                cleanupService.fail(target.cleanupId(), cause);
-            }
+            run(target, () -> cleanupService.clean(target));
+        }
+        for (CleanupTarget target : cleanupService.findPendingGraphs()) {
+            run(target, () -> cleanupService.deleteGraph(target));
+        }
+    }
+
+    // 정리 작업 1건 실행 (실패 시 기록 후 다음 작업으로 진행)
+    private void run(CleanupTarget target, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException exception) {
+            String cause = exception.getClass().getSimpleName();
+            log.error("원본 정리 실패. sourceId={}, cause={}", target.sourceId(), cause);
+            cleanupService.fail(target.cleanupId(), cause);
         }
     }
 }

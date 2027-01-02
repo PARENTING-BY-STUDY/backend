@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-// 개념 분석 결과 조회 호출과 오류 분류 테스트 (AI-API-009)
+// 개념 그래프 조회 및 삭제 요청, 오류 분류 테스트 (AI-API-009, DOC-API-002)
 class ConceptGraphClientTest {
 
     private static final String BODY = """
@@ -133,6 +133,41 @@ class ConceptGraphClientTest {
         respond(200, body);
 
         assertFails(ErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
+    // 그래프 삭제 주소와 서비스 토큰
+    @Test
+    void deletesConceptGraph() {
+        respond(204, "");
+
+        client().deleteConceptGraph(12);
+
+        assertThat(request.get())
+                .isEqualTo("DELETE /internal/ai/v1/documents/12/concept-graph Bearer test-token");
+    }
+
+    // 그래프 삭제 실패 → 원인과 관계없이 나중에 다시 시도할 오류
+    @ParameterizedTest
+    @CsvSource({"401", "404", "500", "503"})
+    void failsWhenGraphIsNotDeleted(int status) {
+        respond(status, "{}");
+
+        assertDeleteFails(client());
+    }
+
+    // 서버가 꺼져 있음 → 그래프 삭제 실패
+    @Test
+    void failsToDeleteWhenServerIsDown() {
+        ConceptGraphClient client = client();
+        server.stop(0);
+
+        assertDeleteFails(client);
+    }
+
+    private void assertDeleteFails(ConceptGraphClient client) {
+        assertThatThrownBy(() -> client.deleteConceptGraph(12))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.AI_SERVICE_UNAVAILABLE));
     }
 
     private void assertFails(ErrorCode expected) {
