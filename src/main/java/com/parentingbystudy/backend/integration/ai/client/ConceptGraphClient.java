@@ -14,7 +14,7 @@ import org.springframework.web.client.RestClientResponseException;
 import java.io.IOException;
 import java.time.Duration;
 
-// 자료의 개념 분석 결과 조회 (AI-API-009)
+// 개념 그래프 조회 및 삭제 (AI-API-009, DOC-API-002)
 @Slf4j
 @Component
 public class ConceptGraphClient {
@@ -66,6 +66,21 @@ public class ConceptGraphClient {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
         return response;
+    }
+
+    // 정리 대상 자료의 그래프 삭제 (이미 없는 자료도 성공)
+    public void deleteConceptGraph(long sourceId) {
+        try {
+            client.delete()
+                    .uri("/internal/ai/v1/documents/{documentId}/concept-graph", sourceId)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException exception) {
+            String cause = exception.getMostSpecificCause().getClass().getSimpleName();
+            log.warn("개념 그래프 삭제 실패. sourceId={}, cause={}", sourceId, cause);
+            throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+        }
     }
 
     // 400·401은 회원 입력이 아닌 서버 간 호출 문제이므로 서버 오류로 처리한다.
