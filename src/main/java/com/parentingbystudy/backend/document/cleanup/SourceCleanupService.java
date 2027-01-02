@@ -67,7 +67,7 @@ public class SourceCleanupService {
         return cleanupRepository.findRunnable(clock.instant().minus(gracePeriod));
     }
 
-    // 4. 본문·문제은행·파일·그래프 삭제, 완료 기록
+    // 4. 본문·문제은행·파일 삭제, 그래프 삭제 예약
     @Transactional
     public void clean(CleanupTarget target) {
         // 재업로드와 정리가 동시에 실행되지 않도록 잠근다.
@@ -82,11 +82,22 @@ public class SourceCleanupService {
         sourceFileStorage.delete(target.targetKey());
         cleanupRepository.detach(target.sourceId());
         cleanupRepository.complete(target.cleanupId());
-        // 그래프 삭제는 롤백되지 않기에 마지막에 실행한다.
-        conceptGraphClient.deleteConceptGraph(target.sourceId());
+        cleanupRepository.registerGraph(target.sourceId(), clock.instant());
     }
 
-    // 5. 정리 실패 기록
+    // 5. 예약된 그래프 삭제 작업 조회
+    public List<CleanupTarget> findPendingGraphs() {
+        return cleanupRepository.findPendingGraphs();
+    }
+
+    // 6. 그래프 삭제, 완료 기록
+    public void deleteGraph(CleanupTarget target) {
+        // 그래프 삭제는 롤백되지 않기에 4번을 커밋한 뒤 따로 실행한다.
+        conceptGraphClient.deleteConceptGraph(target.sourceId());
+        cleanupRepository.complete(target.cleanupId());
+    }
+
+    // 7. 정리 실패 기록
     @Transactional
     public void fail(long cleanupId, String reason) {
         cleanupRepository.recordFailure(cleanupId, reason, MAX_RETRIES);
