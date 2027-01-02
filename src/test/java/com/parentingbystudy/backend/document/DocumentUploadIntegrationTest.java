@@ -4,6 +4,8 @@ import com.parentingbystudy.backend.auth.service.SessionService;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,12 +30,14 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -277,10 +281,41 @@ class DocumentUploadIntegrationTest {
         expectError(upload(member, new MockMultipartFile("file", "a.txt", "text/plain", "글".getBytes())),
                 415, "FILE_TYPE_UNSUPPORTED");
         expectError(upload(member, new MockMultipartFile("file", "a.pdf", "application/pdf", "글".getBytes())),
-                422, "PDF_TEXT_UNREADABLE");
+                422, "FILE_INVALID");
         expectError(upload(member, new MockMultipartFile("file", "a.pdf", "application/pdf",
                 new byte[10 * 1024 * 1024 + 1])), 413, "FILE_TOO_LARGE");
         assertThat(documentCount(member)).isZero();
+    }
+
+    // 읽을 수 없는 PDF는 원인별로 거절하고 원본 파일, DB 데이터, 처리 작업을 남기지 않는다.
+    @Test
+    void leavesNothingForUnreadablePdf() throws Exception {
+        List<Integer> before = savedCounts();
+
+        expectError(upload(member, passwordPdf()), 422, "FILE_PASSWORD_PROTECTED");
+        expectError(upload(member, new MockMultipartFile("file", "a.pdf", "application/pdf", "글".getBytes())),
+                422, "FILE_INVALID");
+        expectError(upload(member, blankPdf()), 422, "FILE_TEXT_UNREADABLE");
+
+        assertThat(savedCounts()).isEqualTo(before);
+        assertThat(documentCount(member)).isZero();
+        // 거절된 뒤에도 정상 파일은 바로 올릴 수 있다.
+        upload(member, pdf(1)).andExpect(status().isAccepted());
+    }
+
+    // 유료 회원도 용량과 쪽수 한도 초과 시 거절한다.
+    @Test
+    void rejectsPaidMemberOverFileLimit() throws Exception {
+        long paid = createMember();
+        jdbc.update("""
+                INSERT INTO tbl_subscription_period (member_id, starts_at, ends_at)
+                VALUES (?, now() - interval '1 day', now() + interval '1 day')
+                """, paid);
+
+        expectError(upload(paid, new MockMultipartFile("file", "a.pdf", "application/pdf",
+                new byte[50 * 1024 * 1024 + 1])), 413, "FILE_TOO_LARGE");
+        expectError(upload(paid, pdf(501)), 413, "PDF_PAGE_LIMIT_EXCEEDED");
+        assertThat(documentCount(paid)).isZero();
     }
 
     // 파일 누락, 파일 2개, 요청 키 누락, 미로그인 시 거절한다.
@@ -343,6 +378,37 @@ class DocumentUploadIntegrationTest {
             document.save(out);
             return new MockMultipartFile("file", "biology.pdf", "application/pdf", out.toByteArray());
         }
+    }
+
+    // 열람 암호가 있는 PDF
+    private static MockMultipartFile passwordPdf() throws IOException {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage());
+            document.protect(new StandardProtectionPolicy("owner", "user", new AccessPermission()));
+            document.save(out);
+            return new MockMultipartFile("file", "password.pdf", "application/pdf", out.toByteArray());
+        }
+    }
+
+    // 텍스트가 없는 PDF
+    private static MockMultipartFile blankPdf() throws IOException {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage());
+            document.save(out);
+            return new MockMultipartFile("file", "blank.pdf", "application/pdf", out.toByteArray());
+        }
+    }
+
+    // 원본, 과목, 처리 작업, 저장 파일 수
+    private List<Integer> savedCounts() throws IOException {
+        List<Integer> counts = new ArrayList<>();
+        for (String table : List.of("tbl_source", "tbl_member_material", "tbl_source_processing_attempt")) {
+            counts.add(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class));
+        }
+        try (Stream<Path> files = Files.walk(uploadDir)) {
+            counts.add((int) files.filter(path -> Files.isRegularFile(path)).count());
+        }
+        return counts;
     }
 
     private long createMember() {
