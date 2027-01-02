@@ -3,6 +3,7 @@ package com.parentingbystudy.backend.document.cleanup;
 import com.parentingbystudy.backend.document.cleanup.SourceCleanupRepository.CleanupTarget;
 import com.parentingbystudy.backend.document.repository.SourceRepository;
 import com.parentingbystudy.backend.document.storage.SourceFileStorage;
+import com.parentingbystudy.backend.integration.ai.client.ConceptGraphClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,10 +21,11 @@ public class SourceCleanupService {
     // 최대 시도 횟수
     private static final int MAX_RETRIES = 3;
 
-    // 정리 작업, 원본 잠금, 파일 삭제
+    // 정리 작업, 원본 잠금, 파일 삭제, 그래프 삭제
     private final SourceCleanupRepository cleanupRepository;
     private final SourceRepository sourceRepository;
     private final SourceFileStorage sourceFileStorage;
+    private final ConceptGraphClient conceptGraphClient;
 
     // 현재 시각, 원본 보관 기간
     private final Clock clock;
@@ -32,11 +34,13 @@ public class SourceCleanupService {
     public SourceCleanupService(SourceCleanupRepository cleanupRepository,
                                 SourceRepository sourceRepository,
                                 SourceFileStorage sourceFileStorage,
+                                ConceptGraphClient conceptGraphClient,
                                 Clock clock,
                                 @Value("${app.source-cleanup.grace-period}") Duration gracePeriod) {
         this.cleanupRepository = cleanupRepository;
         this.sourceRepository = sourceRepository;
         this.sourceFileStorage = sourceFileStorage;
+        this.conceptGraphClient = conceptGraphClient;
         this.clock = clock;
         this.gracePeriod = gracePeriod;
     }
@@ -58,12 +62,12 @@ public class SourceCleanupService {
         }
     }
 
-    // 3. 7일이 지난 정리 작업 조회
+    // 3. 정리할 작업 조회 (삭제 후 7일 경과, 올해 수확제에 출제할 자료 제외)
     public List<CleanupTarget> findRunnable() {
         return cleanupRepository.findRunnable(clock.instant().minus(gracePeriod));
     }
 
-    // 4. 원본 파일 삭제, 완료 기록
+    // 4. 본문·문제은행·파일·그래프 삭제, 완료 기록
     @Transactional
     public void clean(CleanupTarget target) {
         // 재업로드와 정리가 동시에 실행되지 않도록 잠근다.
@@ -74,9 +78,12 @@ public class SourceCleanupService {
             return;
         }
 
+        cleanupRepository.deleteContent(target.sourceId());
         sourceFileStorage.delete(target.targetKey());
         cleanupRepository.detach(target.sourceId());
         cleanupRepository.complete(target.cleanupId());
+        // 그래프 삭제는 롤백되지 않기에 마지막에 실행한다.
+        conceptGraphClient.deleteConceptGraph(target.sourceId());
     }
 
     // 5. 정리 실패 기록
