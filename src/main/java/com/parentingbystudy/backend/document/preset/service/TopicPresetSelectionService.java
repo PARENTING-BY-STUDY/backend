@@ -56,7 +56,12 @@ public class TopicPresetSelectionService {
         if (owned != null && !owned.isRemoved()) {
             throw new BusinessException(ErrorCode.PRESET_ALREADY_SELECTED);
         }
-        documentLimitService.requireAvailable(memberId);
+        
+        if (owned != null) {
+            documentLimitService.requireRestorable(owned);
+        } else {
+            documentLimitService.requireAvailable(memberId);
+        }
 
         // 삭제 후 다시 선택 시 기존 과목 복원, 아닐 시 과목과 진도 생성
         MemberMaterial material = owned;

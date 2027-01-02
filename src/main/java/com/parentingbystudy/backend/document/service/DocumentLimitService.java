@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.document.service;
 
+import com.parentingbystudy.backend.document.entity.MemberMaterial;
 import com.parentingbystudy.backend.document.repository.MemberMaterialRepository;
 import com.parentingbystudy.backend.global.error.BusinessException;
 import com.parentingbystudy.backend.global.error.ErrorCode;
@@ -34,6 +35,14 @@ public class DocumentLimitService {
     public void requireAvailable(long memberId) {
         if (memberMaterialRepository.countForLimit(memberId) >= currentLimit(memberId)) {
             throw new BusinessException(ErrorCode.DOCUMENT_LIMIT_EXCEEDED);
+        }
+    }
+
+    // 삭제한 과목 복원 시 한도 확인 (학습 완료 과목은 한도에서 제외)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireRestorable(MemberMaterial material) {
+        if (!memberMaterialRepository.isLearningCompleted(material.getMaterialId())) {
+            requireAvailable(material.getMemberId());
         }
     }
 
