@@ -43,7 +43,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -57,6 +59,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -335,8 +338,8 @@ class SourceCleanupIntegrationTest {
     }
 
     @Test
-    @DisplayName("그래프 삭제 실패 시 본문 조각과 문제은행은 되돌리고, 다음 확인 때 다시 정리")
-    void retryAfterGraphFailure() throws Exception {
+    @DisplayName("그래프 삭제 실패 시 그래프만 다시 삭제")
+    void retryGraphOnly() throws Exception {
         long documentId = uploadReady(token);
         long source = sourceId();
         saveContent(source);
@@ -345,36 +348,67 @@ class SourceCleanupIntegrationTest {
         doThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
                 .when(conceptGraphClient).deleteConceptGraph(source);
 
-        scheduler.runPending();
-
-        assertThat(cleanupStatus()).containsExactly("PENDING");
-        assertThat(contentCounts(source)).containsExactly(1L, 1L);
-        assertThat(storageKey()).isNotNull();
-
-        doNothing().when(conceptGraphClient).deleteConceptGraph(source);
         scheduler.runPending();
 
         assertThat(cleanupStatus()).containsExactly("COMPLETED");
         assertThat(contentCounts(source)).containsExactly(0L, 0L);
+        assertThat(graphStatus()).containsExactly("PENDING");
+
+        doNothing().when(conceptGraphClient).deleteConceptGraph(source);
+        scheduler.runPending();
+        assertThat(graphStatus()).containsExactly("COMPLETED");
+
+        // 파일은 처음 한 번만 삭제
+        verify(sourceFileStorage).delete(any());
+        verify(conceptGraphClient, times(2)).deleteConceptGraph(source);
     }
 
     @Test
-    @DisplayName("그래프 삭제 실패 후 다시 올리면 파일과 학습 자료 모두 복원")
-    void restoreAfterGraphFailure() throws Exception {
-        long documentId = uploadReady(token);
-        long source = sourceId();
-        saveContent(source);
-        remove(token, documentId).andExpect(status().isOk());
+    @DisplayName("그래프 삭제가 3번 실패하면 중단")
+    void stopAfterGraphFailures() throws Exception {
+        remove(token, uploadReady(token)).andExpect(status().isOk());
         passGracePeriod();
         doThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
-                .when(conceptGraphClient).deleteConceptGraph(source);
+                .when(conceptGraphClient).deleteConceptGraph(anyLong());
+
+        for (int i = 0; i < 4; i++) {
+            scheduler.runPending();
+        }
+
+        assertThat(graphStatus()).containsExactly("FAILED");
+        verify(conceptGraphClient, times(3)).deleteConceptGraph(anyLong());
+    }
+
+    @Test
+    @DisplayName("그래프가 지워진 뒤 응답을 받지 못해도 다시 올리면 새 자료로 등록, 이후 재시도는 새 자료에 영향 없음")
+    void uploadAfterLostGraphResponse() throws Exception {
+        long documentId = uploadReady(token);
+        long oldSource = sourceId();
+        Set<Long> graphs = new HashSet<>(Set.of(oldSource));
+        remove(token, documentId).andExpect(status().isOk());
+        passGracePeriod();
+        // AI 서버는 그래프를 지웠지만 응답이 유실된 상황
+        doAnswer(invocation -> {
+            graphs.remove(invocation.<Long>getArgument(0));
+            throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+        }).when(conceptGraphClient).deleteConceptGraph(anyLong());
+        scheduler.runPending();
+        assertThat(graphs).isEmpty();
+
+        send(token).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("QUEUED"))
+                .andExpect(jsonPath("$.restored").value(false));
+        long newSource = sourceId();
+        assertThat(newSource).isNotEqualTo(oldSource);
+        graphs.add(newSource);
+
+        doAnswer(invocation -> graphs.remove(invocation.<Long>getArgument(0)))
+                .when(conceptGraphClient).deleteConceptGraph(anyLong());
         scheduler.runPending();
 
-        assertThat(upload(token)).isEqualTo(documentId);
-
-        assertThat(cleanupStatus()).containsExactly("CANCELLED");
-        assertThat(storedFile()).exists();
-        assertThat(contentCounts(source)).containsExactly(1L, 1L);
+        assertThat(graphStatus()).containsExactly("COMPLETED");
+        assertThat(graphs).containsExactly(newSource);
+        assertThat(storedFile()).hasBinaryContent(file.getBytes());
     }
 
     @ParameterizedTest(name = "{0}년 {1}월 학습, 현재 {2}년 {3}월 {4} → {5}")
@@ -504,7 +538,11 @@ class SourceCleanupIntegrationTest {
     }
 
     private List<String> cleanupStatus() {
-        return jdbc.queryForList("SELECT status_code FROM tbl_source_cleanup", String.class);
+        return jdbc.queryForList("SELECT status_code FROM tbl_source_cleanup WHERE target_type = 'FILE'", String.class);
+    }
+
+    private List<String> graphStatus() {
+        return jdbc.queryForList("SELECT status_code FROM tbl_source_cleanup WHERE target_type = 'GRAPH'", String.class);
     }
 
     private long count(String sql) {
