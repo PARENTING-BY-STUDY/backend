@@ -163,7 +163,10 @@ public class DocumentUploadService {
         retryIfFailed(source.getSourceId(), material.getMaterialId());
 
         Status status = DocumentStatusRule.decide(findLatestAttempt(material.getMaterialId()));
-        return DocumentUploadResponse.of(material.getMaterialId(), status, restored);
+        // 재업로드한 과목의 학습 완료 여부 확인
+        boolean learningCompleted = restored
+                && memberMaterialRepository.isLearningCompleted(material.getMaterialId());
+        return DocumentUploadResponse.of(material.getMaterialId(), status, restored, learningCompleted);
     }
 
     // 새 원본을 저장하고 색인을 예약한다.

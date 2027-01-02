@@ -90,7 +90,8 @@ class DocumentUploadIntegrationTest {
                 .andExpect(jsonPath("$.documentId").value(String.valueOf(documentId(member))))
                 .andExpect(jsonPath("$.status").value("QUEUED"))
                 .andExpect(jsonPath("$.statusUrl").value("/v1/documents/" + documentId(member)))
-                .andExpect(jsonPath("$.restored").value(false));
+                .andExpect(jsonPath("$.restored").value(false))
+                .andExpect(jsonPath("$.learningCompleted").value(false));
 
         assertThat(attempts(sourceId(member)))
                 .containsExactly("TEXT_EXTRACTION 1 COMPLETED", "INDEXING 1 PENDING");

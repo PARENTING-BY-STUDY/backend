@@ -242,7 +242,8 @@ class DocumentDeleteIntegrationTest {
 
         upload(file).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.documentId").value(String.valueOf(documentId)))
-                .andExpect(jsonPath("$.restored").value(true));
+                .andExpect(jsonPath("$.restored").value(true))
+                .andExpect(jsonPath("$.learningCompleted").value(false));
 
         assertThat(isRemoved(documentId)).isFalse();
         assertThat(archivedNoteCount(documentId)).isZero();
@@ -292,7 +293,8 @@ class DocumentDeleteIntegrationTest {
         upload(file).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.documentId").value(String.valueOf(documentId)))
                 .andExpect(jsonPath("$.status").value("READY"))
-                .andExpect(jsonPath("$.restored").value(true));
+                .andExpect(jsonPath("$.restored").value(true))
+                .andExpect(jsonPath("$.learningCompleted").value(true));
 
         assertThat(isRemoved(documentId)).isFalse();
         assertThat(archivedNoteCount(documentId)).isZero();
