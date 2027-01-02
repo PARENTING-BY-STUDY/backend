@@ -16,27 +16,35 @@ com.parentingbystudy.backend/
 │   ├── config/
 │   ├── error/
 │   ├── idempotency/
-│   └── security/
+│   ├── security/
+│   └── time/
 ├── integration/
-│   └── ai/
+│   ├── ai/
+│   │   ├── client/
+│   │   ├── controller/
+│   │   └── dto/
+│   └── oauth/
 │       ├── client/
-│       ├── controller/
 │       └── dto/
 ├── auth/
+│   └── oauth/
 ├── member/
 ├── daughter/
 │   ├── core/
 │   └── appearance/
 ├── document/
+│   ├── cleanup/
 │   ├── controller/
 │   ├── dto/
 │   ├── entity/
+│   ├── preset/
 │   ├── repository/
 │   ├── scheduler/
 │   ├── service/
 │   └── storage/
 ├── learning/
 │   ├── content/
+│   ├── hint/
 │   └── progress/
 ├── schedule/
 ├── activity/
@@ -52,6 +60,11 @@ com.parentingbystudy.backend/
 │   ├── play/
 │   └── result/
 ├── ending/
+├── subscription/
+├── shop/
+├── item/
+├── room/
+├── ranking/
 └── debug/
     ├── controller/
     └── service/
@@ -68,6 +81,7 @@ com.parentingbystudy.backend/
 | `global/error` | ErrorCode, 공통 예외, 전역 예외 처리 |
 | `global/idempotency` | 멱등성 키 저장·검증 및 중복 요청 처리 |
 | `global/common` | 공통 응답 형식, 공통 엔티티 필드 등 여러 도메인이 공유하는 요소 |
+| `global/time` | 한국 시간대와 현재 시각 처리 공통화 |
 
 - 특정 도메인의 비즈니스 로직은 해당 도메인에 둔다.
 - 공통 클래스를 추가하기 전에 같은 역할을 하는 기존 코드가 있는지 확인한다.
@@ -77,16 +91,21 @@ com.parentingbystudy.backend/
 
 | 도메인 | 하위 기능 또는 보조 패키지 | 담당 기능 |
 | --- | --- | --- |
-| `auth` | — | 인증·인가, 로그인 및 로그아웃 |
+| `auth` | `oauth` | 인증·인가, 로그인 및 로그아웃, 소셜 로그인 |
 | `member` | — | 회원 정보, 계정 및 금화 관리 |
 | `daughter` | `core`, `appearance` | 딸 생성, 스탯, 상태 및 외형 관리 |
-| `document` | `storage`, `scheduler` | 학습 자료 업로드, 저장 및 처리 상태 관리 |
-| `learning` | `content`, `progress` | 학습 콘텐츠 및 진도 관리 |
+| `document` | `storage`, `scheduler`, `preset`, `cleanup` | 학습 자료 업로드, 저장 및 처리 상태 관리, 고정 주제 프리셋, 원본 정리 |
+| `learning` | `content`, `progress`, `hint` | 학습 콘텐츠 및 진도 관리, 퀴즈 힌트 |
 | `schedule` | — | 월간 일정 편성 및 진행 관리 |
 | `activity` | `core`, `care`, `flashcard`, `quiz` | 행동 처리, 휴식, 간식, 플래시카드 및 퀴즈 |
 | `relationship` | — | 감정, 호감도, 대화, 가출 및 복귀 |
 | `festival` | `core`, `bracket`, `content`, `play`, `result` | 수확제 진행, 대진, 콘텐츠 및 결과 관리 |
 | `ending` | — | 엔딩 조건 판정 및 결과 관리 |
+| `subscription` | — | 구독 신청 및 혜택 관리 |
+| `shop` | — | 상품 조회·구매 및 보따리 |
+| `item` | — | 인벤토리 조회 및 아이템 사용 |
+| `room` | — | 방 조회 및 가구 배치 |
+| `ranking` | — | 랭킹 조회 및 월간 편성 |
 | `debug` | — | 개발 및 테스트용 디버그 기능 |
 
 - 다른 도메인의 엔티티는 ID로만 참조한다. 다른 도메인의 Repository를 직접 호출해 데이터를 변경하거나 업무 규칙을 중복 구현하지 않고 해당 도메인의 Service를 호출한다.
@@ -172,6 +191,7 @@ activity/
 - `document`는 기본 계층과 보조 패키지를 함께 사용한다. 파일 저장 클래스는 `document/storage`에, 처리 상태 재확인 등 예약 작업은 `document/scheduler`에, 예약 작업을 포함한 원본 정리 클래스는 `document/cleanup`에 직접 둔다. 세 패키지 안에 계층을 다시 만들지 않는다.
 - `debug`는 기존 `controller`와 `service`를 사용한다. 기능별로 컨트롤러를 분리하고 운영 프로필에서는 비활성화한다.
 - `scheduler`, `event`, `policy` 등 선택 패키지는 필요한 경우에만 추가한다.
+- `auth/oauth`와 `document/preset`은 하위 기능 패키지로 보고 그 안에 필요한 계층을 둔다. `global/time`은 계층 없이 클래스를 직접 둔다.
 
 ## 6. 외부 서버 연동 패키지
 
@@ -180,6 +200,8 @@ activity/
 | `integration/ai/client` | FastAPI 호출 및 HTTP 통신 |
 | `integration/ai/controller` | AI 서버 콜백 수신 |
 | `integration/ai/dto` | AI 서버와 주고받는 요청·응답 및 콜백 데이터 정의 |
+| `integration/oauth/client` | 소셜 로그인 제공자 호출 |
+| `integration/oauth/dto` | 소셜 로그인 제공자와 주고받는 데이터 정의 |
 
 - 외부 서버 호출은 `integration`에서 관리한다. 도메인 Service에서 RestClient를 직접 호출하지 않는다.
 - FastAPI를 호출하는 Client는 API별로 클래스를 분리한다.
