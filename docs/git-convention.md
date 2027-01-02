@@ -158,7 +158,7 @@
 | REL-API-005 | 복귀 처리 | 대화·생존 | MVP | backend | `feature/relationship-runaway-return` |
 | REL-API-006 | 가출 중 다음 달 진행 | 대화·생존 | MVP | backend | `feature/relationship-runaway-month-advance` |
 
-#### 권이현 · 육성·학습(학습 자료), 엔딩 (13개)
+#### 권이현 · 육성·학습(학습 자료), 엔딩 (15개)
 
 | API ID | 기능 | 파트 | 범위 | 저장소 | 브랜치명 |
 | --- | --- | --- | --- | --- | --- |
@@ -175,6 +175,8 @@
 | FES-API-005 | 워드 퍼즐 결과 제출 | 연간 수확제 | MVP | backend | `feature/festival-word-puzzle-submit` |
 | FES-API-016 | 워드 퍼즐 문제 조회 | 연간 수확제 | MVP | backend | `feature/festival-word-puzzle` |
 | DBG-API-003 | 가출·엔딩 판정 실행 | 디버그 | MVP | backend | `feature/debug-judgment` |
+| DOC-API-002 | 과목 삭제 | 육성·학습 | 고도화 | backend | `feature/document-delete` |
+| SUB-API-003 | 구독 신청(모의 결제) | 엔딩·상점·구독 | 고도화 | backend | `feature/subscription-apply` |
 
 #### 김석준 · AI 서비스, 육성·학습(정리 노트), 플래시카드 (13개)
 
@@ -233,7 +235,7 @@
 | FES-API-015 | 스피드벨 카드 조회 | 연간 수확제 | MVP | backend | `feature/festival-speed-bell` |
 | DBG-API-004 | 수확제 부문 실행 | 디버그 | MVP | backend | `feature/debug-festival-run` |
 
-#### 고도화, MVP 완료 후 (36개)
+#### 고도화, MVP 완료 후 (34개)
 
 | API ID | 기능 | 파트 | 범위 | 저장소 | 브랜치명 |
 | --- | --- | --- | --- | --- | --- |
@@ -247,7 +249,6 @@
 | AUTH-API-014 | 소셜 가입 완료 | 계정·공통 | 고도화 | backend | `feature/auth-social-signup-complete` |
 | AUTH-API-015 | 회원 탈퇴 철회 | 계정·공통 | 고도화 | backend | `feature/member-withdrawal-cancel` |
 | CHR-API-001 | 딸 초기화 | 육성·학습 | 고도화 | backend | `feature/daughter-reset` |
-| DOC-API-002 | 과목 삭제 | 육성·학습 | 고도화 | backend | `feature/document-delete` |
 | DOC-API-010 | 고정 주제 프리셋 목록 조회 | 육성·학습 | 고도화 | backend | `feature/document-preset-list` |
 | DOC-API-011 | 고정 주제 프리셋 선택 | 육성·학습 | 고도화 | backend | `feature/document-preset-select` |
 | DOC-API-016 | 퀴즈 힌트 사용 | 육성·학습 | 고도화 | backend | `feature/activity-quiz-hint` |
@@ -272,4 +273,3 @@
 | RNK-API-002 | 티어·그룹 편성 및 월간 초기화 | 엔딩·상점·구독 | 고도화 | backend | `feature/ranking-monthly-reset` |
 | SUB-API-001 | 월간 구독 혜택 적용 | 엔딩·상점·구독 | 고도화 | backend | `feature/subscription-benefit` |
 | SUB-API-002 | 구독 만료 시 유지 과목 선택 | 엔딩·상점·구독 | 고도화 | backend | `feature/subscription-active-document` |
-| SUB-API-003 | 구독 신청(모의 결제) | 엔딩·상점·구독 | 고도화 | backend | `feature/subscription-apply` |
