@@ -1,5 +1,6 @@
 package com.parentingbystudy.backend.document.service;
 
+import com.parentingbystudy.backend.document.cleanup.SourceCleanupService;
 import com.parentingbystudy.backend.document.dto.response.DocumentDeletionResponse;
 import com.parentingbystudy.backend.document.dto.response.DocumentProcessingStatusResponse.Status;
 import com.parentingbystudy.backend.document.entity.MemberMaterial;
@@ -36,6 +37,9 @@ public class DocumentDeleteService {
     private final NoteArchiveService noteArchiveService;
     private final DocumentLimitService documentLimitService;
 
+    // 원본 정리 예약
+    private final SourceCleanupService sourceCleanupService;
+
     // 권한 확인, 중복 요청 방지
     private final ResourceAccessService resourceAccessService;
     private final IdempotencyService idempotencyService;
@@ -63,10 +67,15 @@ public class DocumentDeleteService {
 
         // 3. 정리 노트 보관, 과목 삭제
         long archivedNoteId = noteArchiveService.archive(documentId);
+        long sourceId = material.getSource().getSourceId();
         material.remove(clock.instant());
 
         // 4. 한도 이내 시 남은 과목 잠금 해제
         documentLimitService.unlockIfWithinLimit(memberId);
+
+        // 5. 마지막 보유자 삭제 시 원본 정리 예약
+        memberMaterialRepository.flush();
+        sourceCleanupService.registerIfUnowned(sourceId);
         return DocumentDeletionResponse.of(documentId, archivedNoteId);
     }
 
