@@ -5,6 +5,9 @@ import com.parentingbystudy.backend.document.cleanup.SourceCleanupRepository.Cle
 import com.parentingbystudy.backend.document.cleanup.SourceCleanupScheduler;
 import com.parentingbystudy.backend.document.cleanup.SourceCleanupService;
 import com.parentingbystudy.backend.document.storage.SourceFileStorage;
+import com.parentingbystudy.backend.global.error.BusinessException;
+import com.parentingbystudy.backend.global.error.ErrorCode;
+import com.parentingbystudy.backend.integration.ai.client.ConceptGraphClient;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -14,6 +17,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -25,6 +30,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
@@ -46,13 +52,18 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 마지막 보유자가 삭제한 원본 파일 정리 (DOC-API-002, DOC-API-012)
+// 마지막 보유자가 삭제한 원본 정리 (DOC-API-002, DOC-API-012)
 @SpringBootTest(properties = "app.jwt.secret=doc-api-002-source-cleanup-secret-32bytes")
 @AutoConfigureMockMvc
 @Sql("/auth007-data.sql")
@@ -60,6 +71,7 @@ class SourceCleanupIntegrationTest {
 
     private static final long MEMBER = 1L;
     private static final long OTHER_MEMBER = 2L;
+    private static final long OTHER_SOURCE = 11L;
 
     @TempDir
     private static Path uploadDir;
@@ -71,6 +83,7 @@ class SourceCleanupIntegrationTest {
     @Autowired private SourceCleanupService cleanupService;
     @Autowired private SourceCleanupScheduler scheduler;
     @MockitoSpyBean private SourceFileStorage sourceFileStorage;
+    @MockitoBean private ConceptGraphClient conceptGraphClient;
 
     private MockMultipartFile file;
     private String token;
@@ -282,6 +295,155 @@ class SourceCleanupIntegrationTest {
         assertThat(cleanupStatus()).containsExactly("FAILED");
         assertThat(count("SELECT retry_count FROM tbl_source_cleanup")).isEqualTo(3);
         assertThat(storageKey()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("7일이 지나면 본문 조각, 문제은행, 그래프 삭제, 노트와 플래시카드와 다른 자료 유지")
+    void deleteContent() throws Exception {
+        long documentId = uploadReady(token);
+        long source = sourceId();
+        saveContent(source);
+        saveContent(OTHER_SOURCE);
+        remove(token, documentId).andExpect(status().isOk());
+
+        passGracePeriod();
+        scheduler.runPending();
+
+        assertThat(contentCounts(source)).containsExactly(0L, 0L);
+        assertThat(contentCounts(OTHER_SOURCE)).containsExactly(1L, 1L);
+        assertThat(count("SELECT count(*) FROM tbl_note_block_evidence e JOIN tbl_source_locator l "
+                + "ON l.locator_id = e.locator_id WHERE l.source_id = " + source)).isOne();
+        assertThat(count("SELECT count(*) FROM tbl_flashcard f JOIN tbl_subtopic s "
+                + "ON s.subtopic_id = f.subtopic_id WHERE s.source_id = " + source)).isOne();
+        verify(conceptGraphClient).deleteConceptGraph(source);
+    }
+
+    @Test
+    @DisplayName("재업로드로 취소하면 본문 조각, 문제은행, 그래프 유지")
+    void keepContentWhenCancelled() throws Exception {
+        long documentId = uploadReady(token);
+        long source = sourceId();
+        saveContent(source);
+        remove(token, documentId).andExpect(status().isOk());
+        passGracePeriod();
+        upload(token);
+
+        scheduler.runPending();
+
+        assertThat(contentCounts(source)).containsExactly(1L, 1L);
+        verify(conceptGraphClient, never()).deleteConceptGraph(anyLong());
+    }
+
+    @Test
+    @DisplayName("그래프 삭제 실패 시 본문 조각과 문제은행은 되돌리고, 다음 확인 때 다시 정리")
+    void retryAfterGraphFailure() throws Exception {
+        long documentId = uploadReady(token);
+        long source = sourceId();
+        saveContent(source);
+        remove(token, documentId).andExpect(status().isOk());
+        passGracePeriod();
+        doThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
+                .when(conceptGraphClient).deleteConceptGraph(source);
+
+        scheduler.runPending();
+
+        assertThat(cleanupStatus()).containsExactly("PENDING");
+        assertThat(contentCounts(source)).containsExactly(1L, 1L);
+        assertThat(storageKey()).isNotNull();
+
+        doNothing().when(conceptGraphClient).deleteConceptGraph(source);
+        scheduler.runPending();
+
+        assertThat(cleanupStatus()).containsExactly("COMPLETED");
+        assertThat(contentCounts(source)).containsExactly(0L, 0L);
+    }
+
+    @Test
+    @DisplayName("그래프 삭제 실패 후 다시 올리면 파일과 학습 자료 모두 복원")
+    void restoreAfterGraphFailure() throws Exception {
+        long documentId = uploadReady(token);
+        long source = sourceId();
+        saveContent(source);
+        remove(token, documentId).andExpect(status().isOk());
+        passGracePeriod();
+        doThrow(new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE))
+                .when(conceptGraphClient).deleteConceptGraph(source);
+        scheduler.runPending();
+
+        assertThat(upload(token)).isEqualTo(documentId);
+
+        assertThat(cleanupStatus()).containsExactly("CANCELLED");
+        assertThat(storedFile()).exists();
+        assertThat(contentCounts(source)).containsExactly(1L, 1L);
+    }
+
+    @ParameterizedTest(name = "{0}년 {1}월 학습, 현재 {2}년 {3}월 {4} → {5}")
+    @DisplayName("올해 배운 자료는 수확제가 끝난 뒤 정리")
+    @CsvSource({
+            "1, 3, 1, 5, RAISING, PENDING",
+            "1, 3, 1, 10, RAISING, PENDING",
+            "1, 3, 1, 10, RUNAWAY, PENDING",
+            "1, 3, 1, 11, RAISING, COMPLETED",
+            "1, 11, 1, 12, RAISING, PENDING",
+            "1, 11, 2, 10, RAISING, PENDING",
+            "1, 11, 2, 11, RAISING, COMPLETED",
+            "1, 3, 1, 5, ENDED, COMPLETED"
+    })
+    void waitForFestival(int learnedYear, int learnedMonth, int year, int month, String lifecycle, String expected)
+            throws Exception {
+        long documentId = uploadReady(token);
+        long source = sourceId();
+        saveContent(source);
+        learn(documentId, source, learnedYear, learnedMonth);
+        jdbc.update("UPDATE tbl_daughter SET current_game_year = ?, current_game_month = ?, lifecycle_state = ? "
+                + "WHERE daughter_id = 11", year, month, lifecycle);
+        remove(token, documentId).andExpect(status().isOk());
+
+        passGracePeriod();
+        scheduler.runPending();
+
+        assertThat(cleanupStatus()).containsExactly(expected);
+    }
+
+    // 딸이 해당 월에 소주제 학습 완료
+    private void learn(long documentId, long source, int year, int month) {
+        long subtopic = count("SELECT subtopic_id FROM tbl_subtopic WHERE source_id = " + source);
+        jdbc.update("INSERT INTO tbl_subject_progress (material_id, current_subtopic_id) VALUES (?, ?) "
+                + "ON CONFLICT (material_id) DO NOTHING", documentId, subtopic);
+        long progress = count("SELECT progress_id FROM tbl_subject_progress WHERE material_id = " + documentId);
+        long plan = count("INSERT INTO tbl_month_plan (daughter_id, game_year, game_month, plan_state) VALUES (11, "
+                + year + ", " + month + ", 'COMPLETED') RETURNING month_plan_id");
+        jdbc.update("INSERT INTO tbl_action_slot (month_plan_id, slot_no, activity_type, progress_id, subtopic_id, "
+                + "status_code) VALUES (?, 1, 'FLASHCARD', ?, ?, 'COMPLETED')", plan, progress, subtopic);
+    }
+
+    // 소주제 1개와 본문 조각, 노트, 플래시카드, 문제 1개씩 저장
+    private void saveContent(long source) {
+        long locator = count("INSERT INTO tbl_source_locator (source_id, page_no) VALUES (" + source
+                + ", 1) RETURNING locator_id");
+        long subtopic = count("INSERT INTO tbl_subtopic (source_id, subtopic_title, sort_no) VALUES (" + source
+                + ", '세포', 9) RETURNING subtopic_id");
+        jdbc.update("INSERT INTO tbl_source_chunk (locator_id, chunk_text) VALUES (?, '세포는 생명의 기본 단위다.')", locator);
+        jdbc.update("INSERT INTO tbl_subtopic_concept (subtopic_id, concept_key) VALUES (?, '세포')", subtopic);
+        long block = count("INSERT INTO tbl_note_block (subtopic_id, block_no, block_type, render_payload) VALUES ("
+                + subtopic + ", 1, 'SUMMARY', '{\"content\": \"세포\"}') RETURNING block_id");
+        jdbc.update("INSERT INTO tbl_note_block_evidence (block_id, locator_id, evidence_excerpt) VALUES (?, ?, '세포')",
+                block, locator);
+        jdbc.update("INSERT INTO tbl_flashcard (subtopic_id, term, meaning, locator_id) VALUES (?, '세포', '기본 단위', ?)",
+                subtopic, locator);
+        long question = count("INSERT INTO tbl_question (subtopic_id, concept_keys, question_kind, prompt, truth_answer, "
+                + "hint_block_id) VALUES (" + subtopic + ", '{세포}', 'TIMED_OX', '세포는 기본 단위다.', TRUE, " + block
+                + ") RETURNING question_id");
+        jdbc.update("INSERT INTO tbl_question_evidence (question_id, locator_id) VALUES (?, ?)", question, locator);
+    }
+
+    // 자료의 본문 조각 수, 문제 수
+    private List<Long> contentCounts(long source) {
+        return List.of(
+                count("SELECT count(*) FROM tbl_source_chunk c JOIN tbl_source_locator l "
+                        + "ON l.locator_id = c.locator_id WHERE l.source_id = " + source),
+                count("SELECT count(*) FROM tbl_question q JOIN tbl_subtopic s "
+                        + "ON s.subtopic_id = q.subtopic_id WHERE s.source_id = " + source));
     }
 
     // 삭제한 지 7일이 지난 상태로 변경
